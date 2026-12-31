@@ -1,8 +1,8 @@
 {
-  "versionName": "1.5",
-  "versionCode": 6,
-  "tag": "v1.5",
-  "apk": "cloud-mail-android-v1.5.apk",
-  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v1.5/cloud-mail-android-v1.5.apk",
-  "notes": "紧急修复 v1.4 收件箱连不上和顶部栏邮箱名/头像被挤没；新增新邮件通知（后台定时检查，默认5分钟，可选提示音/置顶/间隔，非即时推送）。详见 CHANGELOG.md。"
+  "versionName": "1.6",
+  "versionCode": 7,
+  "tag": "v1.6",
+  "apk": "cloud-mail-android-v1.6.apk",
+  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v1.6/cloud-mail-android-v1.6.apk",
+  "notes": "选择账号只显示邮箱名（同名不同服务器才显示服务器）；管理员侧边栏增加管理区：分析页/用户列表/全部邮件/权限控制/注册密钥/系统设置，普通用户不显示；详情翻译按钮改小。详见 CHANGELOG.md。"
 }

@@ -90,7 +90,7 @@ public class MainActivity extends Activity {
 
     // Only used to migrate accounts saved by v1.0/v1.1 (which had no server field).
     private static final String LEGACY_SERVER = "https://mail.dyj8.uk";
-    static final String APP_VERSION_NAME = "1.5";
+    static final String APP_VERSION_NAME = "1.6";
     private static final String UPDATE_API =
             "https://api.github.com/repos/dyj1970/cloud-mail-android/releases/latest";
     private static final String RELEASES_URL =
@@ -326,6 +326,10 @@ public class MainActivity extends Activity {
             } else {
                 showList(false);
             }
+        } else if ("adminMailDetail".equals(screen)) {
+            showAdminAllMail(false);
+        } else if (screen != null && screen.startsWith("admin")) {
+            showList(false);
         } else if ("settings".equals(screen)) {
             showList(false);
         } else if ("add".equals(screen) || "list".equals(screen)) {
@@ -408,6 +412,87 @@ public class MainActivity extends Activity {
     private Account currentAccount() {
         if (currentIndex < 0 || currentIndex >= accounts.size()) return null;
         return accounts.get(currentIndex);
+    }
+
+    /** True only when another saved account has the same email on a different server. */
+    private boolean hasDuplicateEmail(Account a) {
+        if (a == null) return false;
+        for (Account other : accounts) {
+            if (other != a && a.email.equalsIgnoreCase(other.email)
+                    && !a.server.equalsIgnoreCase(other.server)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Account label: email only; server shown small only to tell duplicates apart. */
+    private String accountLabel(Account a) {
+        if (a == null) return "";
+        return hasDuplicateEmail(a) ? a.email + "\n" + serverHost(a.server) : a.email;
+    }
+
+    private String accountLabelInline(Account a) {
+        if (a == null) return "";
+        return hasDuplicateEmail(a)
+                ? a.email + "（" + serverHost(a.server) + "）" : a.email;
+    }
+
+    // ------------------------------------------------------------- admin status
+
+    private final java.util.Map<String, Boolean> adminCache = new java.util.HashMap<>();
+    private final Set<String> adminFetched = new HashSet<>();
+    private boolean adminFetching = false;
+
+    private boolean isAdminCached(Account acc) {
+        if (acc == null) return false;
+        Boolean b = adminCache.get(accountKey(acc));
+        if (b != null) return b;
+        return getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getBoolean("admin_" + accountKey(acc), false);
+    }
+
+    private void setAdminCache(Account acc, boolean admin) {
+        if (acc == null) return;
+        adminCache.put(accountKey(acc), admin);
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean("admin_" + accountKey(acc), admin).apply();
+    }
+
+    /** Admin = loginUserInfo type 0 (server sets it for env.admin) or permKeys has *. */
+    private boolean parseAdmin(JSONObject info) {
+        if (info == null) return false;
+        if (info.optInt("type", -1) == 0) return true;
+        JSONArray perms = info.optJSONArray("permKeys");
+        if (perms != null) {
+            for (int i = 0; i < perms.length(); i++) {
+                if ("*".equals(perms.optString(i))) return true;
+            }
+        }
+        JSONObject role = info.optJSONObject("role");
+        return role != null && "admin".equalsIgnoreCase(optStr(role, "name"));
+    }
+
+    private void refreshAdminStatus() {
+        Account acc = currentAccount();
+        if (acc == null || adminFetching) return;
+        if (adminFetched.contains(accountKey(acc))) return;
+        adminFetching = true;
+        executor.execute(() -> {
+            Resp r = api(acc, "GET", "/api/my/loginUserInfo", null);
+            mainHandler.post(() -> {
+                adminFetching = false;
+                if (!r.ok() || !(r.data instanceof JSONObject)) return;
+                adminFetched.add(accountKey(acc));
+                boolean admin = parseAdmin((JSONObject) r.data);
+                boolean changed = admin != isAdminCached(acc);
+                setAdminCache(acc, admin);
+                if (changed && drawerPanel != null
+                        && drawerPanel.getVisibility() == View.VISIBLE) {
+                    setDrawerOpen(true);
+                }
+            });
+        });
     }
 
     // ------------------------------------------------------------- crypto (Keystore)
@@ -817,7 +902,7 @@ public class MainActivity extends Activity {
             for (int i = 0; i < accounts.size(); i++) {
                 final int idx = i;
                 Account a = accounts.get(i);
-                Button b = bigButton(a.email + "\n" + serverHost(a.server), false);
+                Button b = bigButton(accountLabel(a), false);
                 b.setSingleLine(false);
                 b.setGravity(Gravity.CENTER_VERTICAL);
                 b.setMinHeight(dp(60));
@@ -1083,8 +1168,7 @@ public class MainActivity extends Activity {
         List<String> labels = new ArrayList<>();
         for (int i = 0; i < accounts.size(); i++) {
             Account a = accounts.get(i);
-            labels.add((i == currentIndex ? "● " : "○ ") + a.email
-                    + "（" + serverHost(a.server) + "）");
+            labels.add((i == currentIndex ? "● " : "○ ") + accountLabelInline(a));
         }
         labels.add("＋ 添加新账号");
         labels.add("注册新账号");
@@ -1121,14 +1205,14 @@ public class MainActivity extends Activity {
 
     private void showRemoveMenu() {
         List<String> labels = new ArrayList<>();
-        for (Account a : accounts) labels.add(a.email + "（" + serverHost(a.server) + "）");
+        for (Account a : accounts) labels.add(accountLabelInline(a));
         new AlertDialog.Builder(this)
                 .setTitle("移除哪个账号？")
                 .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
                     Account target = accounts.get(which);
                     confirm("移除账号",
-                            "把 " + target.email + "（" + serverHost(target.server)
-                                    + "）从这台手机上移除？\n邮箱本身不会被删除，以后还能重新添加。",
+                            "把 " + accountLabelInline(target)
+                                    + " 从这台手机上移除？\n邮箱本身不会被删除，以后还能重新添加。",
                             "移除", () -> {
                                 boolean wasCurrent = which == currentIndex;
                                 accounts.remove(which);
@@ -1206,7 +1290,7 @@ public class MainActivity extends Activity {
                 if (i == currentIndex) continue;
                 final int idx = i;
                 Account other = accounts.get(i);
-                Button b = bigButton(other.email + "\n" + serverHost(other.server), false);
+                Button b = bigButton(accountLabel(other), false);
                 b.setSingleLine(false);
                 b.setMinHeight(dp(56));
                 b.setOnClickListener(v -> {
@@ -1269,8 +1353,9 @@ public class MainActivity extends Activity {
                 JSONObject info = (JSONObject) r.data;
                 JSONObject role = info.optJSONObject("role");
                 String roleName = role == null ? "" : optStr(role, "name");
-                boolean admin = info.optInt("type", -1) == 0
-                        || "admin".equalsIgnoreCase(roleName);
+                boolean admin = parseAdmin(info);
+                adminFetched.add(accountKey(acc));
+                setAdminCache(acc, admin);
                 roleView.setText(admin ? L("管理员", "Admin")
                         : (roleName.isEmpty() ? L("普通用户", "User") : roleName));
                 long sendCount = role == null ? 0 : role.optLong("sendCount", 0);
@@ -2089,6 +2174,7 @@ public class MainActivity extends Activity {
             drawerPanel = fresh;
             drawerRoot.addView(drawerPanel, idx, lp);
             refreshFolderCache();
+            refreshAdminStatus();
         }
         drawerPanel.setVisibility(open ? View.VISIBLE : View.GONE);
         if (drawerScrim != null) drawerScrim.setVisibility(open ? View.VISIBLE : View.GONE);
@@ -2206,6 +2292,28 @@ public class MainActivity extends Activity {
                 inner.addView(drawerItem("   ＋", L("新建文件夹", "New folder"),
                         false, true, this::showCreateFolderDialog));
             }
+        }
+
+        // Admin-only management section, like the web sidebar. Normal users
+        // never see it; admin status comes from loginUserInfo (type 0 / *).
+        if (isAdminCached(curAcc)) {
+            TextView adminHead = text(L("管理", "Admin"), 16, true,
+                    Color.parseColor("#C9C9D4"));
+            adminHead.setPadding(dp(16), dp(18), dp(12), dp(4));
+            inner.addView(adminHead);
+            inner.addView(drawerItem("◔", L("分析页", "Analytics"),
+                    "adminAnalysis".equals(screen), false, this::showAdminAnalysis));
+            inner.addView(drawerItem("👤", L("用户列表", "Users"),
+                    "adminUsers".equals(screen), false, () -> showAdminUsers(true)));
+            inner.addView(drawerItem("✉", L("全部邮件", "All mail"),
+                    "adminAllMail".equals(screen) || "adminMailDetail".equals(screen),
+                    false, () -> showAdminAllMail(true)));
+            inner.addView(drawerItem("🔒", L("权限控制", "Roles"),
+                    "adminRoles".equals(screen), false, this::showAdminRoles));
+            inner.addView(drawerItem("🔑", L("注册密钥", "Invite codes"),
+                    "adminRegKeys".equals(screen), false, this::showAdminRegKeys));
+            inner.addView(drawerItem("🖥", L("系统设置", "System settings"),
+                    "adminSettings".equals(screen), false, this::showAdminSettings));
         }
         return panel;
     }
@@ -2603,6 +2711,7 @@ public class MainActivity extends Activity {
         setContentView(drawerRoot);
         updateSelectionBar();
         updateListStatus();
+        refreshAdminStatus();
         if (reload) loadList(false);
     }
 
@@ -3287,10 +3396,16 @@ public class MainActivity extends Activity {
         Button translateBtn = bigButton(
                 translatedForEmailId == mail.optLong("emailId", -2)
                         && !translatedBody.isEmpty() ? "看译文" : "翻译成中文", true);
-        translateBtn.setTextSize(17);
-        body.addView(translateBtn, matchWrapMargin(8));
-        body.addView(text("英文邮件看不懂就点上面翻译。点翻译时，这封邮件的文字会发给谷歌翻译成中文；不点就不会发。",
-                14, false, C_SECONDARY), matchWrapMargin(4));
+        translateBtn.setTextSize(15);
+        translateBtn.setMinHeight(dp(40));
+        translateBtn.setPadding(dp(18), dp(4), dp(18), dp(4));
+        LinearLayout.LayoutParams translateParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        translateParams.topMargin = dp(8);
+        translateParams.gravity = Gravity.START;
+        body.addView(translateBtn, translateParams);
+        body.addView(text("点翻译时邮件文字会发给谷歌翻译；不点不发。",
+                13, false, C_SECONDARY), matchWrapMargin(4));
 
         LinearLayout translationBox = column();
         translationBox.setBackgroundColor(C_LIGHT);
@@ -3960,6 +4075,1689 @@ public class MainActivity extends Activity {
         }
         return out;
     }
+
+    // ------------------------------------------------------------------ admin (管理员)
+
+    private TextView adminStatus;
+
+    private boolean requireAdmin() {
+        Account acc = currentAccount();
+        if (acc == null) { showAccountChooser(); return false; }
+        if (!isAdminCached(acc)) {
+            toast(L("这个账号不是管理员，没有管理功能。",
+                    "This account is not an admin."));
+            showList(false);
+            return false;
+        }
+        return true;
+    }
+
+    /** Admin page scaffold: top bar + drawer + scrolling content. */
+    private LinearLayout adminPage(String title, String scr) {
+        applyTheme();
+        screen = scr;
+        LinearLayout root = column();
+        root.addView(topBar(title, () -> setDrawerOpen(true), false));
+        root.addView(dividerLine());
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout content = column();
+        content.setPadding(dp(14), dp(10), dp(14), dp(28));
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        wrapWithDrawer(root);
+        setContentView(drawerRoot);
+        return content;
+    }
+
+    private void adminApi(String method, String path, JSONObject body,
+                          java.util.function.Consumer<Resp> cb) {
+        Account acc = currentAccount();
+        if (acc == null) return;
+        executor.execute(() -> {
+            Resp r = api(acc, method, path, body);
+            mainHandler.post(() -> cb.accept(r));
+        });
+    }
+
+    private String enc(String s) {
+        try { return URLEncoder.encode(s == null ? "" : s, "UTF-8"); }
+        catch (Exception e) { return ""; }
+    }
+
+    private LinearLayout adminCard() {
+        LinearLayout c = column();
+        GradientDrawable d = roundedBg(C_LIGHT, 10);
+        d.setStroke(dp(1), C_BORDER);
+        c.setBackground(d);
+        c.setPadding(dp(12), dp(10), dp(12), dp(10));
+        return c;
+    }
+
+    private Button smallBtn(String label, boolean primary, boolean danger) {
+        Button b = bigButton(label, primary);
+        b.setTextSize(15);
+        b.setMinHeight(dp(44));
+        if (danger) {
+            b.setTextColor(Color.WHITE);
+            b.setBackground(roundedBg(C_DANGER, 10));
+        }
+        return b;
+    }
+
+    /** Buttons in rows of up to 3, wrapping to the next row. */
+    private void addBtnRows(LinearLayout parent, Button... btns) {
+        LinearLayout row = null;
+        for (int i = 0; i < btns.length; i++) {
+            if (i % 3 == 0) {
+                row = row();
+                parent.addView(row, matchWrapMargin(i == 0 ? 8 : 6));
+            }
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i % 3 > 0) p.leftMargin = dp(6);
+            row.addView(btns[i], p);
+        }
+    }
+
+    private TextView kvText(String label, String value) {
+        TextView t = text(label + "：" + value, 16, false, C_TEXT);
+        t.setPadding(0, dp(2), 0, dp(2));
+        return t;
+    }
+
+    private EditText formEdit(LinearLayout parent, String label, String value,
+                              String hint, boolean password, boolean multiline) {
+        parent.addView(text(label, 16, true, C_TEXT), matchWrapMargin(12));
+        EditText e = bigEdit(hint, password
+                ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : InputType.TYPE_CLASS_TEXT);
+        e.setText(value == null ? "" : value);
+        e.setTextSize(16);
+        if (multiline) {
+            e.setSingleLine(false);
+            e.setMinLines(3);
+            e.setGravity(Gravity.TOP);
+        } else {
+            e.setSingleLine(true);
+            if (password) applyPasswordVisibility(e, false);
+        }
+        parent.addView(e, matchWrapMargin(4));
+        return e;
+    }
+
+    private CheckBox formCheck(LinearLayout parent, String label, boolean checked) {
+        CheckBox c = new CheckBox(this);
+        c.setText(label);
+        c.setTextSize(16);
+        c.setTextColor(C_TEXT);
+        c.setChecked(checked);
+        c.setMinHeight(dp(48));
+        parent.addView(c, matchWrapMargin(4));
+        return c;
+    }
+
+    /** Tap-to-cycle choice button; holder[0] holds the selected index. */
+    private Button formChoice(LinearLayout parent, String label, String[] options,
+                              int selected, int[] holder) {
+        holder[0] = Math.max(0, Math.min(selected, options.length - 1));
+        Button b = bigButton(label + "：" + options[holder[0]] + "  ▾", false);
+        b.setTextSize(16);
+        b.setOnClickListener(v -> {
+            holder[0] = (holder[0] + 1) % options.length;
+            b.setText(label + "：" + options[holder[0]] + "  ▾");
+        });
+        parent.addView(b, matchWrapMargin(10));
+        return b;
+    }
+
+    private void formDialog(String title, LinearLayout form, String okLabel,
+                            java.util.function.Consumer<AlertDialog> onOk) {
+        ScrollView scroll = new ScrollView(this);
+        form.setPadding(dp(20), dp(6), dp(20), dp(12));
+        scroll.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(scroll)
+                .setPositiveButton(okLabel, null)
+                .setNegativeButton(L("取消", "Cancel"), null)
+                .create();
+        dialog.setOnShowListener(x -> {
+            Button b = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (b != null) b.setOnClickListener(v -> onOk.accept(dialog));
+        });
+        dialog.show();
+    }
+
+    private void choiceDialog(String title, String[] labels,
+                              java.util.function.IntConsumer cb) {
+        new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setItems(labels, (d, which) -> cb.accept(which))
+                .show();
+    }
+
+    private int parseIntOr(EditText e, int def) {
+        try { return Integer.parseInt(e.getText().toString().trim()); }
+        catch (Exception ex) { return def; }
+    }
+
+    private JSONArray toJsonArray(List<String> items) {
+        JSONArray arr = new JSONArray();
+        for (String s : items) arr.put(s);
+        return arr;
+    }
+
+    private List<String> splitCsv(String raw) {
+        List<String> out = new ArrayList<>();
+        if (raw == null) return out;
+        for (String part : raw.split("[,，\\s]+")) {
+            String p = part.trim();
+            if (!p.isEmpty() && !out.contains(p)) out.add(p);
+        }
+        return out;
+    }
+
+    private void adminToastFail(Resp r, String fallback) {
+        toast(plainError(r, fallback));
+    }
+
+    // ------------------------------------------------------------- 分析页
+
+    private void showAdminAnalysis() {
+        if (!requireAdmin()) return;
+        LinearLayout content = adminPage(L("分析页", "Analytics"), "adminAnalysis");
+        adminStatus = text(L("正在读取统计…", "Loading…"), 16, false, C_SECONDARY);
+        content.addView(adminStatus);
+        LinearLayout holder = column();
+        content.addView(holder);
+        String tz = TimeZone.getDefault().getID();
+        adminApi("GET", "/api/analysis/echarts?timeZone=" + enc(tz), null, r -> {
+            if (!"adminAnalysis".equals(screen)) return;
+            if (!r.ok() || !(r.data instanceof JSONObject)) {
+                adminStatus.setText(plainError(r, L("统计读取失败，请检查网络后再试。",
+                        "Failed to load analytics.")));
+                return;
+            }
+            adminStatus.setText("");
+            JSONObject data = (JSONObject) r.data;
+            JSONObject n = data.optJSONObject("numberCount");
+            if (n == null) n = new JSONObject();
+            addStatCard(holder, L("用户", "Users"),
+                    L("正常 ", "Active ") + n.optLong("normalUserTotal", 0)
+                            + L(" 人，共 ", " of ") + n.optLong("userTotal", 0)
+                            + L(" 人（已删除 ", " (deleted ")
+                            + n.optLong("delUserTotal", 0) + "）");
+            addStatCard(holder, L("邮箱账号", "Mailboxes"),
+                    L("正常 ", "Active ") + n.optLong("normalAccountTotal", 0)
+                            + L(" 个，共 ", " of ") + n.optLong("accountTotal", 0)
+                            + L(" 个（已删除 ", " (deleted ")
+                            + n.optLong("delAccountTotal", 0) + "）");
+            addStatCard(holder, L("收到的邮件", "Received"),
+                    n.optLong("normalReceiveTotal", 0) + L(" 封（已删除 ", " (deleted ")
+                            + n.optLong("delReceiveTotal", 0) + "）");
+            addStatCard(holder, L("发出的邮件", "Sent"),
+                    n.optLong("normalSendTotal", 0) + L(" 封（已删除 ", " (deleted ")
+                            + n.optLong("delSendTotal", 0) + "）");
+            addStatCard(holder, L("今天发出的邮件", "Sent today"),
+                    data.optLong("daySendTotal", 0) + L(" 封", ""));
+            JSONObject emailDay = data.optJSONObject("emailDayCount");
+            if (emailDay != null) {
+                addDayCard(holder, L("最近收信（按天）", "Received by day"),
+                        emailDay.optJSONArray("receiveDayCount"));
+                addDayCard(holder, L("最近发信（按天）", "Sent by day"),
+                        emailDay.optJSONArray("sendDayCount"));
+            }
+            addDayCard(holder, L("最近新用户（按天）", "New users by day"),
+                    data.optJSONArray("userDayCount"));
+            JSONObject ratio = data.optJSONObject("receiveRatio");
+            JSONArray names = ratio == null ? null : ratio.optJSONArray("nameRatio");
+            if (names != null && names.length() > 0) {
+                LinearLayout card = adminCard();
+                card.addView(text(L("来信最多的发件人", "Top senders"), 18, true, C_TEXT));
+                for (int i = 0; i < names.length(); i++) {
+                    JSONObject o = names.optJSONObject(i);
+                    if (o == null) continue;
+                    card.addView(kvText(optStr(o, "name"),
+                            o.optLong("total", 0) + L(" 封", "")));
+                }
+                holder.addView(card, matchWrapMargin(10));
+            }
+        });
+    }
+
+    private void addStatCard(LinearLayout parent, String label, String value) {
+        LinearLayout card = adminCard();
+        card.addView(text(label, 16, true, C_SECONDARY));
+        card.addView(text(value, 22, true, C_TEXT), matchWrapMargin(2));
+        parent.addView(card, matchWrapMargin(10));
+    }
+
+    private void addDayCard(LinearLayout parent, String label, JSONArray days) {
+        if (days == null || days.length() == 0) return;
+        LinearLayout card = adminCard();
+        card.addView(text(label, 18, true, C_TEXT));
+        long max = 1;
+        for (int i = 0; i < days.length(); i++) {
+            JSONObject o = days.optJSONObject(i);
+            if (o != null) max = Math.max(max, o.optLong("total", 0));
+        }
+        for (int i = 0; i < days.length(); i++) {
+            JSONObject o = days.optJSONObject(i);
+            if (o == null) continue;
+            long total = o.optLong("total", 0);
+            int bars = (int) Math.round(total * 16.0 / max);
+            StringBuilder bar = new StringBuilder();
+            for (int k = 0; k < bars; k++) bar.append("█");
+            TextView t = text(optStr(o, "date") + "  " + bar + " " + total,
+                    14, false, C_TEXT);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(t, matchWrapMargin(2));
+        }
+        parent.addView(card, matchWrapMargin(10));
+    }
+
+    // ------------------------------------------------------------- 用户列表
+
+    private int adminUserPage = 1;
+    private String adminUserSearch = "";
+    private boolean adminUserHasMore = false;
+    private final java.util.Map<Long, String> adminRoleNames = new java.util.HashMap<>();
+    private final List<JSONObject> adminRoleOptions = new ArrayList<>();
+
+    private void showAdminUsers(boolean reset) {
+        if (!requireAdmin()) return;
+        if (reset) { adminUserPage = 1; }
+        LinearLayout content = adminPage(L("用户列表", "Users"), "adminUsers");
+        LinearLayout searchRow = row();
+        EditText searchEdit = bigEdit(L("按邮箱开头搜用户", "Search by email prefix"),
+                InputType.TYPE_CLASS_TEXT);
+        searchEdit.setSingleLine(true);
+        searchEdit.setText(adminUserSearch);
+        searchEdit.setTextSize(16);
+        searchRow.addView(searchEdit, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button searchBtn = smallBtn(L("搜索", "Search"), false, false);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.leftMargin = dp(8);
+        searchBtn.setOnClickListener(v -> {
+            adminUserSearch = searchEdit.getText().toString().trim();
+            showAdminUsers(true);
+        });
+        searchRow.addView(searchBtn, sp);
+        content.addView(searchRow);
+        Button addBtn = bigButton("＋ " + L("添加用户", "Add user"), true);
+        addBtn.setOnClickListener(v -> showAddUserDialog());
+        content.addView(addBtn, matchWrapMargin(10));
+        adminStatus = text(L("正在读取用户…", "Loading users…"), 16, false, C_SECONDARY);
+        content.addView(adminStatus, matchWrapMargin(10));
+        LinearLayout holder = column();
+        content.addView(holder);
+        Button moreBtn = bigButton(L("加载更多用户", "Load more users"), false);
+        moreBtn.setVisibility(View.GONE);
+        content.addView(moreBtn, matchWrapMargin(10));
+        moreBtn.setOnClickListener(v -> {
+            adminUserPage++;
+            loadAdminUsers(holder, moreBtn, true);
+        });
+        // Role names first (for labels + add/change-role), then the user list.
+        adminApi("GET", "/api/role/selectUse", null, r -> {
+            if (r.ok() && r.data instanceof JSONArray) {
+                adminRoleNames.clear();
+                adminRoleOptions.clear();
+                JSONArray arr = (JSONArray) r.data;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    adminRoleOptions.add(o);
+                    adminRoleNames.put(o.optLong("roleId", 0), optStr(o, "name"));
+                }
+            }
+            if ("adminUsers".equals(screen)) loadAdminUsers(holder, moreBtn, false);
+        });
+    }
+
+    private void loadAdminUsers(LinearLayout holder, Button moreBtn, boolean append) {
+        String path = "/api/user/list?num=" + adminUserPage + "&size=50&status=-1"
+                + (adminUserSearch.isEmpty() ? "" : "&email=" + enc(adminUserSearch));
+        adminApi("GET", path, null, r -> {
+            if (!"adminUsers".equals(screen)) return;
+            if (!r.ok() || !(r.data instanceof JSONObject)) {
+                adminStatus.setText(plainError(r, L("用户列表读取失败，请检查网络后再试。",
+                        "Failed to load users.")));
+                return;
+            }
+            JSONObject data = (JSONObject) r.data;
+            JSONArray list = data.optJSONArray("list");
+            long total = data.optLong("total", 0);
+            if (!append) holder.removeAllViews();
+            int shown = 0;
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject u = list.optJSONObject(i);
+                    if (u == null) continue;
+                    holder.addView(adminUserCard(u), matchWrapMargin(10));
+                    shown++;
+                }
+            }
+            adminUserHasMore = adminUserPage * 50L < total;
+            moreBtn.setVisibility(adminUserHasMore ? View.VISIBLE : View.GONE);
+            adminStatus.setText(L("共 ", "") + total + L(" 个用户", " users")
+                    + (shown == 0 && !append ? L("，没有找到。", ", none found.") : ""));
+        });
+    }
+
+    private LinearLayout adminUserCard(JSONObject u) {
+        long userId = u.optLong("userId", 0);
+        String email = optStr(u, "email");
+        long type = u.optLong("type", -1);
+        boolean isAdminUser = type == 0;
+        boolean deleted = u.optInt("isDel", 0) == 1;
+        boolean banned = u.optInt("status", 0) == 1;
+        String roleName = isAdminUser ? L("管理员", "Admin")
+                : adminRoleNames.containsKey(type) ? adminRoleNames.get(type)
+                : L("角色 ", "Role ") + type;
+        LinearLayout card = adminCard();
+        TextView title = text(email, 18, true, C_TEXT);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(title);
+        String state = deleted ? L("已删除", "Deleted")
+                : banned ? L("已禁用", "Banned") : L("正常", "Active");
+        card.addView(kvText(L("角色", "Role"), roleName + " · " + state));
+        card.addView(kvText(L("收信/发信", "Received/Sent"),
+                u.optLong("receiveEmailCount", 0) + " / "
+                        + u.optLong("sendEmailCount", 0)
+                        + L(" 封，邮箱 ", ", mailboxes ")
+                        + u.optLong("accountCount", 0) + L(" 个", "")));
+        JSONObject sendAction = u.optJSONObject("sendAction");
+        String quota = "";
+        if (sendAction != null && sendAction.optBoolean("hasPerm", false)) {
+            long sc = sendAction.optLong("sendCount", 0);
+            quota = sc <= 0 ? L("无限制", "unlimited")
+                    : sc + ("day".equals(optStr(sendAction, "sendType"))
+                            ? L(" 封/天", "/day") : L(" 封", ""));
+        } else {
+            quota = L("不能发信", "cannot send");
+        }
+        card.addView(kvText(L("发送额度", "Send quota"),
+                quota + L("，已发送计数 ", ", sent count ") + optStr(u, "sendCount")));
+        String created = optStr(u, "createTime");
+        if (!created.isEmpty()) {
+            card.addView(kvText(L("注册时间", "Created"), formatDetailDate(created)));
+        }
+        String active = optStr(u, "activeTime");
+        if (!active.isEmpty()) {
+            card.addView(kvText(L("最近活跃", "Last active"), formatDetailDate(active)));
+        }
+        if (isAdminUser) {
+            card.addView(text(L("这是管理员账号，不能在这里禁用或删除。",
+                    "Admin account; cannot ban or delete here."),
+                    15, false, C_SECONDARY), matchWrapMargin(6));
+            return card;
+        }
+        if (deleted) {
+            Button restoreBtn = smallBtn(L("恢复用户", "Restore"), true, false);
+            restoreBtn.setOnClickListener(v -> confirm(
+                    L("恢复用户", "Restore user"),
+                    L("恢复 " + email + "？他的邮箱和邮件也会一起恢复。",
+                            "Restore " + email + " with mailboxes and mail?"),
+                    L("恢复", "Restore"), () -> {
+                        try {
+                            JSONObject body = new JSONObject();
+                            body.put("userId", userId);
+                            body.put("type", 1);
+                            adminApi("PUT", "/api/user/restore", body, r -> {
+                                if (r.ok()) { toast(L("已恢复", "Restored")); showAdminUsers(true); }
+                                else adminToastFail(r, L("恢复失败", "Restore failed"));
+                            });
+                        } catch (Exception ignored) {}
+                    }));
+            Button delBtn = smallBtn(L("彻底删除", "Delete forever"), false, true);
+            delBtn.setOnClickListener(v -> confirmDeleteUser(userId, email));
+            addBtnRows(card, restoreBtn, delBtn);
+            return card;
+        }
+        Button banBtn = smallBtn(banned ? L("启用", "Enable") : L("禁用", "Ban"),
+                false, !banned);
+        banBtn.setOnClickListener(v -> confirm(
+                banned ? L("启用用户", "Enable user") : L("禁用用户", "Ban user"),
+                banned ? L("启用 " + email + "？他可以重新登录。",
+                                "Enable " + email + "?")
+                        : L("禁用 " + email + "？他会被踢下线，不能再登录。",
+                                "Ban " + email + "? They will be signed out."),
+                banned ? L("启用", "Enable") : L("禁用", "Ban"), () -> {
+                    try {
+                        JSONObject body = new JSONObject();
+                        body.put("userId", userId);
+                        body.put("status", banned ? 0 : 1);
+                        adminApi("PUT", "/api/user/setStatus", body, r -> {
+                            if (r.ok()) {
+                                toast(banned ? L("已启用", "Enabled") : L("已禁用", "Banned"));
+                                showAdminUsers(true);
+                            } else adminToastFail(r, L("操作失败", "Failed"));
+                        });
+                    } catch (Exception ignored) {}
+                }));
+        Button roleBtn = smallBtn(L("改角色", "Change role"), false, false);
+        roleBtn.setOnClickListener(v -> showChangeRoleDialog(userId, email));
+        Button pwdBtn = smallBtn(L("改密码", "Reset password"), false, false);
+        pwdBtn.setOnClickListener(v -> showSetUserPasswordDialog(userId, email));
+        Button resetBtn = smallBtn(L("重置发送次数", "Reset sent count"), false, false);
+        resetBtn.setOnClickListener(v -> confirm(
+                L("重置发送次数", "Reset sent count"),
+                L("把 " + email + " 的已发送计数清零？",
+                        "Reset sent count for " + email + "?"),
+                L("重置", "Reset"), () -> {
+                    try {
+                        JSONObject body = new JSONObject();
+                        body.put("userId", userId);
+                        adminApi("PUT", "/api/user/resetSendCount", body, r -> {
+                            if (r.ok()) { toast(L("已重置", "Reset")); showAdminUsers(true); }
+                            else adminToastFail(r, L("重置失败", "Reset failed"));
+                        });
+                    } catch (Exception ignored) {}
+                }));
+        Button delBtn = smallBtn(L("删除用户", "Delete user"), false, true);
+        delBtn.setOnClickListener(v -> confirmDeleteUser(userId, email));
+        addBtnRows(card, banBtn, roleBtn, pwdBtn, resetBtn, delBtn);
+        return card;
+    }
+
+    private void confirmDeleteUser(long userId, String email) {
+        confirm(L("彻底删除用户", "Delete user forever"),
+                L("彻底删除 " + email + "？他的邮箱、所有邮件都会一起删掉，找不回来！",
+                        "Delete " + email + " forever? Mailboxes and all mail will be gone!"),
+                L("彻底删除", "Delete forever"), () ->
+                        adminApi("DELETE", "/api/user/delete?userIds=" + userId, null, r -> {
+                            if (r.ok()) { toast(L("已删除", "Deleted")); showAdminUsers(true); }
+                            else adminToastFail(r, L("删除失败", "Delete failed"));
+                        }));
+    }
+
+    private void showChangeRoleDialog(long userId, String email) {
+        if (adminRoleOptions.isEmpty()) {
+            toast(L("角色列表还没读到，请稍后再试。", "Roles not loaded yet."));
+            return;
+        }
+        String[] labels = new String[adminRoleOptions.size()];
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = optStr(adminRoleOptions.get(i), "name");
+        }
+        choiceDialog(L("给 " + email + " 选角色", "Role for " + email), labels, which -> {
+            JSONObject role = adminRoleOptions.get(which);
+            long roleId = role.optLong("roleId", 0);
+            confirm(L("改角色", "Change role"),
+                    L("把 " + email + " 的角色改成「" + labels[which] + "」？发送额度等权限会跟着变。",
+                            "Change " + email + " to role " + labels[which] + "?"),
+                    L("改角色", "Change"), () -> {
+                        try {
+                            JSONObject body = new JSONObject();
+                            body.put("userId", userId);
+                            body.put("type", roleId);
+                            adminApi("PUT", "/api/user/setType", body, r -> {
+                                if (r.ok()) { toast(L("角色已改", "Role changed")); showAdminUsers(true); }
+                                else adminToastFail(r, L("改角色失败", "Failed"));
+                            });
+                        } catch (Exception ignored) {}
+                    });
+        });
+    }
+
+    private void showSetUserPasswordDialog(long userId, String email) {
+        LinearLayout form = column();
+        EditText pwd = formEdit(form, L("新密码（至少 6 位）", "New password (6+ chars)"),
+                "", "", true, false);
+        EditText pwd2 = formEdit(form, L("再输一次新密码", "Repeat new password"),
+                "", "", true, false);
+        formDialog(L("改 " + email + " 的密码", "Password for " + email), form,
+                L("改密码", "Set password"), dialog -> {
+                    String p1 = pwd.getText().toString();
+                    if (p1.length() < 6) {
+                        toast(L("密码至少 6 位。", "Password needs 6+ characters."));
+                        return;
+                    }
+                    if (!p1.equals(pwd2.getText().toString())) {
+                        toast(L("两次密码不一样，请检查。", "Passwords do not match."));
+                        return;
+                    }
+                    confirm(L("确认改密码", "Confirm"),
+                            L("改掉 " + email + " 的密码？他会被踢下线，要用新密码登录。",
+                                    "Reset password for " + email + "?"),
+                            L("改密码", "Set password"), () -> {
+                                try {
+                                    JSONObject body = new JSONObject();
+                                    body.put("userId", userId);
+                                    body.put("password", p1);
+                                    adminApi("PUT", "/api/user/setPwd", body, r -> {
+                                        if (r.ok()) {
+                                            dialog.dismiss();
+                                            toast(L("密码已改", "Password changed"));
+                                        } else adminToastFail(r, L("改密码失败", "Failed"));
+                                    });
+                                } catch (Exception ignored) {}
+                            });
+                });
+    }
+
+    private void showAddUserDialog() {
+        LinearLayout form = column();
+        form.addView(text(L("邮箱域名必须是本站域名。添加后把邮箱和密码告诉对方，他就能登录。",
+                "Email domain must be this site's domain."),
+                15, false, C_SECONDARY), matchWrapMargin(6));
+        EditText emailEdit = formEdit(form, L("邮箱", "Email"), "",
+                "name@example.com", false, false);
+        EditText pwd = formEdit(form, L("密码（至少 6 位）", "Password (6+ chars)"),
+                "", "", true, false);
+        int[] roleSel = {0};
+        if (!adminRoleOptions.isEmpty()) {
+            String[] labels = new String[adminRoleOptions.size()];
+            int def = 0;
+            for (int i = 0; i < labels.length; i++) {
+                labels[i] = optStr(adminRoleOptions.get(i), "name");
+                if (adminRoleOptions.get(i).optInt("isDefault", 0) == 1) def = i;
+            }
+            formChoice(form, L("角色", "Role"), labels, def, roleSel);
+        }
+        formDialog(L("添加用户", "Add user"), form, L("添加", "Add"), dialog -> {
+            String email = emailEdit.getText().toString().trim();
+            String p1 = pwd.getText().toString();
+            if (!email.contains("@")) {
+                toast(L("邮箱写得不对，请检查。", "Check the email address."));
+                return;
+            }
+            if (p1.length() < 6) {
+                toast(L("密码至少 6 位。", "Password needs 6+ characters."));
+                return;
+            }
+            try {
+                JSONObject body = new JSONObject();
+                body.put("email", email);
+                body.put("password", p1);
+                if (!adminRoleOptions.isEmpty()) {
+                    body.put("type", adminRoleOptions.get(
+                            Math.min(roleSel[0], adminRoleOptions.size() - 1))
+                            .optLong("roleId", 0));
+                }
+                adminApi("POST", "/api/user/add", body, r -> {
+                    if (r.ok()) {
+                        dialog.dismiss();
+                        toast(L("用户已添加：" + email, "User added: " + email));
+                        showAdminUsers(true);
+                    } else adminToastFail(r, L("添加用户失败", "Add failed"));
+                });
+            } catch (Exception ignored) {}
+        });
+    }
+
+
+    // ------------------------------------------------------------- 全部邮件
+
+    private static final String[] ALL_MAIL_TYPES = {"all", "receive", "send", "delete", "noone"};
+    private static final String[] ALL_MAIL_SEARCH_TYPES =
+            {"subject", "sender", "senderAddress", "user", "account"};
+    private int adminMailTypeSel = 0;
+    private int adminMailSearchTypeSel = 0;
+    private String adminMailSearch = "";
+    private final List<JSONObject> adminMailItems = new ArrayList<>();
+    private final Set<Long> adminMailSelected = new HashSet<>();
+    private long adminMailTotal = -1;
+    private boolean adminMailHasMore = false;
+
+    private String[] allMailTypeLabels() {
+        return new String[]{L("全部", "All"), L("收件", "Received"), L("发件", "Sent"),
+                L("已删除", "Deleted"), L("无人收件", "No recipient")};
+    }
+
+    private String[] allMailSearchLabels() {
+        return new String[]{L("主题", "Subject"), L("发件人名字", "Sender name"),
+                L("发件地址", "Sender address"), L("用户邮箱", "User email"),
+                L("邮箱地址", "Mailbox address")};
+    }
+
+    private void showAdminAllMail(boolean reload) {
+        if (!requireAdmin()) return;
+        LinearLayout content = adminPage(L("全部邮件", "All mail"), "adminAllMail");
+        int[] typeSel = {adminMailTypeSel};
+        formChoice(content, L("类型", "Type"), allMailTypeLabels(), typeSel[0], typeSel);
+        int[] searchTypeSel = {adminMailSearchTypeSel};
+        formChoice(content, L("按什么搜", "Search by"), allMailSearchLabels(),
+                searchTypeSel[0], searchTypeSel);
+        LinearLayout searchRow = row();
+        EditText searchEdit = bigEdit(L("搜索内容（可空）", "Search text (optional)"),
+                InputType.TYPE_CLASS_TEXT);
+        searchEdit.setSingleLine(true);
+        searchEdit.setText(adminMailSearch);
+        searchEdit.setTextSize(16);
+        searchRow.addView(searchEdit, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button searchBtn = smallBtn(L("搜索", "Search"), true, false);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.leftMargin = dp(8);
+        searchBtn.setOnClickListener(v -> {
+            adminMailTypeSel = typeSel[0];
+            adminMailSearchTypeSel = searchTypeSel[0];
+            adminMailSearch = searchEdit.getText().toString().trim();
+            adminMailSelected.clear();
+            showAdminAllMail(true);
+        });
+        searchRow.addView(searchBtn, sp);
+        content.addView(searchRow, matchWrapMargin(10));
+        adminStatus = text("", 16, false, C_SECONDARY);
+        content.addView(adminStatus, matchWrapMargin(10));
+        Button batchDelBtn = smallBtn(L("彻底删除勾选的邮件", "Delete selected forever"),
+                false, true);
+        batchDelBtn.setOnClickListener(v -> {
+            if (adminMailSelected.isEmpty()) {
+                toast(L("先勾选要删除的邮件。", "Select mail first."));
+                return;
+            }
+            confirm(L("彻底删除邮件", "Delete forever"),
+                    L("彻底删除勾选的 " + adminMailSelected.size()
+                                    + " 封邮件？删掉找不回来！",
+                            "Delete " + adminMailSelected.size() + " selected mail forever?"),
+                    L("彻底删除", "Delete forever"), () -> {
+                        StringBuilder ids = new StringBuilder();
+                        for (Long id : adminMailSelected) {
+                            if (ids.length() > 0) ids.append(",");
+                            ids.append(id);
+                        }
+                        adminApi("DELETE", "/api/allEmail/delete?emailIds=" + ids, null, r -> {
+                            if (r.ok()) {
+                                toast(L("已彻底删除", "Deleted"));
+                                adminMailSelected.clear();
+                                showAdminAllMail(true);
+                            } else adminToastFail(r, L("删除失败", "Delete failed"));
+                        });
+                    });
+        });
+        content.addView(batchDelBtn, matchWrapMargin(6));
+        LinearLayout holder = column();
+        content.addView(holder);
+        Button moreBtn = bigButton(L("加载更多邮件", "Load more mail"), false);
+        moreBtn.setVisibility(View.GONE);
+        content.addView(moreBtn, matchWrapMargin(10));
+        moreBtn.setOnClickListener(v -> loadAdminAllMail(holder, moreBtn, true));
+        if (reload) {
+            adminStatus.setText(L("正在读取全部邮件…", "Loading all mail…"));
+            loadAdminAllMail(holder, moreBtn, false);
+        } else {
+            renderAdminMailItems(holder);
+            moreBtn.setVisibility(adminMailHasMore ? View.VISIBLE : View.GONE);
+            adminStatus.setText(adminMailTotal >= 0
+                    ? L("共 ", "") + adminMailTotal + L(" 封", " mail") : "");
+        }
+    }
+
+    private void loadAdminAllMail(LinearLayout holder, Button moreBtn, boolean append) {
+        long cursor = 0;
+        if (append && !adminMailItems.isEmpty()) {
+            cursor = adminMailItems.get(adminMailItems.size() - 1).optLong("emailId", 0);
+        }
+        StringBuilder path = new StringBuilder("/api/allEmail/list?size=30&type=")
+                .append(ALL_MAIL_TYPES[adminMailTypeSel]);
+        if (cursor > 0) path.append("&emailId=").append(cursor);
+        if (!adminMailSearch.isEmpty()) {
+            path.append("&text=").append(enc(adminMailSearch))
+                    .append("&searchType=").append(ALL_MAIL_SEARCH_TYPES[adminMailSearchTypeSel]);
+        }
+        adminApi("GET", path.toString(), null, r -> {
+            if (!"adminAllMail".equals(screen)) return;
+            if (!r.ok() || !(r.data instanceof JSONObject)) {
+                adminStatus.setText(plainError(r, L("全部邮件读取失败，请检查网络后再试。",
+                        "Failed to load all mail.")));
+                return;
+            }
+            JSONObject data = (JSONObject) r.data;
+            JSONArray list = data.optJSONArray("list");
+            if (!append) {
+                adminMailItems.clear();
+                adminMailTotal = data.optLong("total", -1);
+            }
+            int added = 0;
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject o = list.optJSONObject(i);
+                    if (o != null) { adminMailItems.add(o); added++; }
+                }
+            }
+            adminMailHasMore = added >= 30;
+            renderAdminMailItems(holder);
+            moreBtn.setVisibility(adminMailHasMore ? View.VISIBLE : View.GONE);
+            adminStatus.setText((adminMailTotal >= 0
+                    ? L("共 ", "") + adminMailTotal + L(" 封，", " mail, ") : "")
+                    + L("已显示 ", "showing ") + adminMailItems.size() + L(" 封", ""));
+        });
+    }
+
+    private void renderAdminMailItems(LinearLayout holder) {
+        holder.removeAllViews();
+        if (adminMailItems.isEmpty()) {
+            holder.addView(text(L("没有邮件。", "No mail."), 16, false, C_SECONDARY),
+                    matchWrapMargin(10));
+            return;
+        }
+        for (JSONObject item : adminMailItems) {
+            holder.addView(adminMailCard(item), matchWrapMargin(10));
+        }
+    }
+
+    private LinearLayout adminMailCard(JSONObject item) {
+        long emailId = item.optLong("emailId", 0);
+        LinearLayout card = adminCard();
+        LinearLayout head = row();
+        CheckBox check = new CheckBox(this);
+        check.setChecked(adminMailSelected.contains(emailId));
+        check.setOnCheckedChangeListener((b, checked) -> {
+            if (checked) adminMailSelected.add(emailId);
+            else adminMailSelected.remove(emailId);
+        });
+        head.addView(check);
+        String subject = optStr(item, "subject");
+        TextView title = text(subject.isEmpty() ? L("（无主题）", "(no subject)") : subject,
+                17, true, C_TEXT);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(head);
+        String from = firstNonEmpty(optStr(item, "name"), optStr(item, "sendEmail"));
+        card.addView(kvText(L("发件", "From"),
+                from + (optStr(item, "sendEmail").isEmpty() ? ""
+                        : " <" + optStr(item, "sendEmail") + ">")));
+        card.addView(kvText(L("收件", "To"), optStr(item, "toEmail")));
+        String userEmail = optStr(item, "userEmail");
+        if (!userEmail.isEmpty()) card.addView(kvText(L("所属用户", "User"), userEmail));
+        int type = item.optInt("type", 0);
+        int isDel = item.optInt("isDel", 0);
+        String badge = (type == 1 ? L("发件", "Sent") : L("收件", "Received"))
+                + (isDel == 1 ? " · " + L("已删除", "Deleted")
+                        : isDel == 2 ? " · " + L("回收站", "Trash") : "")
+                + (item.optInt("status", 0) == 7 ? " · " + L("无人收件", "No recipient") : "");
+        card.addView(kvText(L("类型", "Type"),
+                badge + " · " + formatDetailDate(optStr(item, "createTime"))));
+        String summary = optStr(item, "summary");
+        if (!summary.isEmpty()) {
+            TextView s = text(summary, 15, false, C_SECONDARY);
+            s.setMaxLines(2);
+            s.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(s, matchWrapMargin(4));
+        }
+        Button openBtn = smallBtn(L("打开看详情", "Open"), true, false);
+        openBtn.setOnClickListener(v -> showAdminMailDetail(emailId));
+        Button delBtn = smallBtn(L("彻底删除", "Delete forever"), false, true);
+        delBtn.setOnClickListener(v -> confirmDeleteAdminMail(emailId, true));
+        addBtnRows(card, openBtn, delBtn);
+        card.setOnClickListener(v -> showAdminMailDetail(emailId));
+        return card;
+    }
+
+    private void confirmDeleteAdminMail(long emailId, boolean backToList) {
+        confirm(L("彻底删除邮件", "Delete forever"),
+                L("彻底删除这封邮件？删掉找不回来！", "Delete this mail forever?"),
+                L("彻底删除", "Delete forever"), () ->
+                        adminApi("DELETE", "/api/allEmail/delete?emailIds=" + emailId, null, r -> {
+                            if (r.ok()) {
+                                toast(L("已彻底删除", "Deleted"));
+                                adminMailSelected.remove(emailId);
+                                showAdminAllMail(true);
+                            } else adminToastFail(r, L("删除失败", "Delete failed"));
+                        }));
+    }
+
+    private void showAdminMailDetail(long emailId) {
+        if (!requireAdmin()) return;
+        LinearLayout content = adminPage(L("邮件详情（管理）", "Mail detail (admin)"),
+                "adminMailDetail");
+        adminStatus = text(L("正在读取邮件…", "Loading mail…"), 16, false, C_SECONDARY);
+        content.addView(adminStatus);
+        LinearLayout holder = column();
+        content.addView(holder);
+        adminApi("GET", "/api/allEmail/message?emailId=" + emailId, null, r -> {
+            if (!"adminMailDetail".equals(screen)) return;
+            if (!r.ok() || !(r.data instanceof JSONObject)) {
+                adminStatus.setText(plainError(r, L("邮件读取失败，请检查网络后再试。",
+                        "Failed to load mail.")));
+                return;
+            }
+            adminStatus.setText("");
+            JSONObject mail = (JSONObject) r.data;
+            String subject = optStr(mail, "subject");
+            holder.addView(text(subject.isEmpty() ? L("（无主题）", "(no subject)") : subject,
+                    20, true, C_TEXT));
+            holder.addView(kvText(L("发件人", "From"),
+                    firstNonEmpty(optStr(mail, "name"), "")
+                            + " <" + optStr(mail, "sendEmail") + ">"), matchWrapMargin(8));
+            holder.addView(kvText(L("收件人", "To"), recipientText(mail)));
+            holder.addView(kvText(L("时间", "Time"),
+                    formatDetailDate(optStr(mail, "createTime"))));
+            holder.addView(dividerLine(), matchWrapMargin(10));
+            String body = optStr(mail, "text");
+            if (body.trim().isEmpty()) body = stripHtml(optStr(mail, "content"));
+            TextView bodyView = text(body.isEmpty() ? L("（没有正文）", "(no body)") : body,
+                    17, false, C_TEXT);
+            bodyView.setTextIsSelectable(true);
+            holder.addView(bodyView, matchWrapMargin(10));
+            JSONArray atts = mail.optJSONArray("attList");
+            if (atts != null && atts.length() > 0) {
+                holder.addView(text(L("附件（App 里不能下载）", "Attachments"),
+                        16, true, C_TEXT), matchWrapMargin(14));
+                for (int i = 0; i < atts.length(); i++) {
+                    JSONObject a = atts.optJSONObject(i);
+                    if (a == null) continue;
+                    holder.addView(kvText("📎 " + firstNonEmpty(optStr(a, "filename"),
+                            optStr(a, "name")), formatSize(a.optLong("size", 0))));
+                }
+            }
+            Button backBtn = smallBtn(L("返回全部邮件", "Back to all mail"), false, false);
+            backBtn.setOnClickListener(v -> showAdminAllMail(false));
+            Button delBtn = smallBtn(L("彻底删除这封", "Delete forever"), false, true);
+            delBtn.setOnClickListener(v -> confirmDeleteAdminMail(emailId, true));
+            addBtnRows(holder, backBtn, delBtn);
+        });
+    }
+
+    // ------------------------------------------------------------- 权限控制（角色）
+
+    private final List<JSONObject> adminPermFlat = new ArrayList<>();
+
+    private void showAdminRoles() {
+        if (!requireAdmin()) return;
+        LinearLayout content = adminPage(L("权限控制", "Roles"), "adminRoles");
+        Button addBtn = bigButton("＋ " + L("新增角色", "Add role"), true);
+        content.addView(addBtn);
+        adminStatus = text(L("正在读取角色…", "Loading roles…"), 16, false, C_SECONDARY);
+        content.addView(adminStatus, matchWrapMargin(10));
+        LinearLayout holder = column();
+        content.addView(holder);
+        // Permission tree first (for edit form checkboxes), then role list.
+        adminApi("GET", "/api/role/tree", null, treeResp -> {
+            adminPermFlat.clear();
+            if (treeResp.ok() && treeResp.data instanceof JSONArray) {
+                JSONArray tree = (JSONArray) treeResp.data;
+                for (int i = 0; i < tree.length(); i++) {
+                    JSONObject parent = tree.optJSONObject(i);
+                    if (parent == null) continue;
+                    JSONArray children = parent.optJSONArray("children");
+                    if (children == null || children.length() == 0) {
+                        adminPermFlat.add(parent);
+                    } else {
+                        for (int k = 0; k < children.length(); k++) {
+                            JSONObject child = children.optJSONObject(k);
+                            if (child != null) adminPermFlat.add(child);
+                        }
+                    }
+                }
+            }
+            adminApi("GET", "/api/role/list", null, r -> {
+                if (!"adminRoles".equals(screen)) return;
+                if (!r.ok() || !(r.data instanceof JSONArray)) {
+                    adminStatus.setText(plainError(r, L("角色列表读取失败，请检查网络后再试。",
+                            "Failed to load roles.")));
+                    return;
+                }
+                JSONArray roles = (JSONArray) r.data;
+                adminStatus.setText(L("共 ", "") + roles.length() + L(" 个角色", " roles")
+                        + L("。默认角色是新用户注册后自动得到的角色。",
+                                ". Default role is given to new users."));
+                holder.removeAllViews();
+                for (int i = 0; i < roles.length(); i++) {
+                    JSONObject role = roles.optJSONObject(i);
+                    if (role != null) holder.addView(adminRoleCard(role), matchWrapMargin(10));
+                }
+                addBtn.setOnClickListener(v -> showRoleFormDialog(null));
+            });
+        });
+    }
+
+    private LinearLayout adminRoleCard(JSONObject role) {
+        long roleId = role.optLong("roleId", 0);
+        boolean isDefault = role.optInt("isDefault", 0) == 1;
+        LinearLayout card = adminCard();
+        card.addView(text(optStr(role, "name")
+                        + (isDefault ? L("（默认角色）", " (default)") : ""),
+                18, true, C_TEXT));
+        String desc = optStr(role, "description");
+        if (!desc.isEmpty()) card.addView(kvText(L("说明", "Description"), desc));
+        long sendCount = role.optLong("sendCount", 0);
+        card.addView(kvText(L("发送额度", "Send quota"),
+                sendCount <= 0 ? L("无限制", "unlimited")
+                        : sendCount + ("day".equals(optStr(role, "sendType"))
+                                ? L(" 封/天", "/day") : L(" 封（总数）", " total"))));
+        long accountCount = role.optLong("accountCount", 0);
+        card.addView(kvText(L("邮箱添加", "Mailboxes"),
+                accountCount <= 0 ? L("无限制", "unlimited") : accountCount + L(" 个", "")));
+        card.addView(kvText(L("文件夹数量", "Folders"),
+                String.valueOf(role.optLong("folderCount", 0))));
+        JSONArray ban = role.optJSONArray("banEmail");
+        if (ban != null && ban.length() > 0) {
+            card.addView(kvText(L("拒收名单", "Blocked senders"), joinJsonArray(ban)));
+        }
+        JSONArray avail = role.optJSONArray("availDomain");
+        if (avail != null && avail.length() > 0) {
+            card.addView(kvText(L("可用域名", "Allowed domains"), joinJsonArray(avail)));
+        }
+        JSONArray permIds = role.optJSONArray("permIds");
+        card.addView(kvText(L("权限", "Permissions"),
+                (permIds == null ? 0 : permIds.length()) + L(" 项", "")));
+        Button editBtn = smallBtn(L("编辑", "Edit"), true, false);
+        editBtn.setOnClickListener(v -> showRoleFormDialog(role));
+        Button defBtn = smallBtn(L("设为默认", "Set default"), false, false);
+        defBtn.setEnabled(!isDefault);
+        defBtn.setOnClickListener(v -> confirm(
+                L("设为默认角色", "Set default role"),
+                L("把「" + optStr(role, "name") + "」设为默认角色？新注册用户会自动得到这个角色。",
+                        "Make " + optStr(role, "name") + " the default role?"),
+                L("设为默认", "Set default"), () -> {
+                    try {
+                        JSONObject body = new JSONObject();
+                        body.put("roleId", roleId);
+                        adminApi("PUT", "/api/role/setDefault", body, r -> {
+                            if (r.ok()) { toast(L("已设为默认", "Default set")); showAdminRoles(); }
+                            else adminToastFail(r, L("设置失败", "Failed"));
+                        });
+                    } catch (Exception ignored) {}
+                }));
+        Button delBtn = smallBtn(L("删除角色", "Delete role"), false, true);
+        delBtn.setEnabled(!isDefault);
+        delBtn.setOnClickListener(v -> confirm(
+                L("删除角色", "Delete role"),
+                L("删除角色「" + optStr(role, "name")
+                                + "」？用这个角色的用户会改成默认角色，注册密钥也会删掉。",
+                        "Delete role " + optStr(role, "name") + "?"),
+                L("删除", "Delete"), () ->
+                        adminApi("DELETE", "/api/role/delete?roleId=" + roleId, null, r -> {
+                            if (r.ok()) { toast(L("角色已删除", "Role deleted")); showAdminRoles(); }
+                            else adminToastFail(r, L("删除失败", "Delete failed"));
+                        })));
+        addBtnRows(card, editBtn, defBtn, delBtn);
+        if (isDefault) {
+            card.addView(text(L("默认角色不能删除。", "Default role cannot be deleted."),
+                    14, false, C_SECONDARY), matchWrapMargin(6));
+        }
+        return card;
+    }
+
+    private String joinJsonArray(JSONArray arr) {
+        List<String> parts = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            String s = arr.optString(i, "");
+            if (!s.isEmpty()) parts.add(s);
+        }
+        return TextUtils.join(", ", parts);
+    }
+
+    private void showRoleFormDialog(JSONObject role) {
+        boolean isNew = role == null;
+        LinearLayout form = column();
+        EditText nameEdit = formEdit(form, L("角色名字", "Role name"),
+                isNew ? "" : optStr(role, "name"), "", false, false);
+        EditText descEdit = formEdit(form, L("说明（可空）", "Description (optional)"),
+                isNew ? "" : optStr(role, "description"), "", false, false);
+        EditText sendCountEdit = formEdit(form,
+                L("发送额度（0 = 无限制）", "Send quota (0 = unlimited)"),
+                String.valueOf(isNew ? 0 : role.optLong("sendCount", 0)), "0", false, false);
+        sendCountEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        int[] sendTypeSel = {(!isNew && "day".equals(optStr(role, "sendType"))) ? 1 : 0};
+        formChoice(form, L("额度算法", "Quota type"),
+                new String[]{L("总数", "Total"), L("每天", "Per day")},
+                sendTypeSel[0], sendTypeSel);
+        EditText accountCountEdit = formEdit(form,
+                L("邮箱添加数（0 = 无限制）", "Mailboxes (0 = unlimited)"),
+                String.valueOf(isNew ? 0 : role.optLong("accountCount", 0)), "0", false, false);
+        accountCountEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        EditText folderCountEdit = formEdit(form, L("文件夹数量", "Folders"),
+                String.valueOf(isNew ? 5 : role.optLong("folderCount", 5)), "5", false, false);
+        folderCountEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        EditText banEdit = formEdit(form,
+                L("拒收名单（邮箱或域名，逗号分开，可空；* = 全部拒收）",
+                        "Blocked senders (comma separated, optional)"),
+                isNew ? "" : joinJsonArray(role.optJSONArray("banEmail") == null
+                        ? new JSONArray() : role.optJSONArray("banEmail")),
+                "", false, true);
+        EditText availEdit = formEdit(form,
+                L("可用域名（逗号分开，可空 = 不限）", "Allowed domains (optional)"),
+                isNew ? "" : joinJsonArray(role.optJSONArray("availDomain") == null
+                        ? new JSONArray() : role.optJSONArray("availDomain")),
+                "", false, true);
+        EditText sortEdit = formEdit(form, L("排序（数字小的靠前）", "Sort order"),
+                String.valueOf(isNew ? 0 : role.optLong("sort", 0)), "0", false, false);
+        sortEdit.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED);
+        form.addView(text(L("权限（勾选这个角色能用的功能）", "Permissions"),
+                16, true, C_TEXT), matchWrapMargin(14));
+        Set<Long> currentPerms = new HashSet<>();
+        if (!isNew) {
+            JSONArray ids = role.optJSONArray("permIds");
+            if (ids != null) {
+                for (int i = 0; i < ids.length(); i++) currentPerms.add(ids.optLong(i, 0));
+            }
+        }
+        List<CheckBox> permChecks = new ArrayList<>();
+        List<Long> permCheckIds = new ArrayList<>();
+        if (adminPermFlat.isEmpty()) {
+            form.addView(text(L("权限列表没读到，保存时权限保持不变。",
+                    "Permission list not loaded."), 15, false, C_SECONDARY), matchWrapMargin(4));
+        }
+        for (JSONObject perm : adminPermFlat) {
+            long permId = perm.optLong("permId", 0);
+            String label = optStr(perm, "name");
+            String key = optStr(perm, "permKey");
+            if (!key.isEmpty() && !label.contains(key)) label = label + "（" + key + "）";
+            CheckBox c = formCheck(form, label, currentPerms.contains(permId));
+            permChecks.add(c);
+            permCheckIds.add(permId);
+        }
+        formDialog(isNew ? L("新增角色", "Add role")
+                        : L("编辑角色", "Edit role"), form,
+                L("保存", "Save"), dialog -> {
+                    String name = nameEdit.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        toast(L("请先写角色名字。", "Enter a role name."));
+                        return;
+                    }
+                    try {
+                        JSONObject body = new JSONObject();
+                        if (!isNew) body.put("roleId", role.optLong("roleId", 0));
+                        body.put("name", name);
+                        body.put("key", isNew
+                                ? "role" + System.currentTimeMillis()
+                                : optStr(role, "key"));
+                        body.put("description", descEdit.getText().toString().trim());
+                        body.put("sendCount", parseIntOr(sendCountEdit, 0));
+                        body.put("sendType", sendTypeSel[0] == 1 ? "day" : "count");
+                        body.put("accountCount", parseIntOr(accountCountEdit, 0));
+                        body.put("folderCount", parseIntOr(folderCountEdit, 5));
+                        body.put("banEmail", toJsonArray(splitCsv(banEdit.getText().toString())));
+                        body.put("banEmailType", isNew ? 0 : role.optInt("banEmailType", 0));
+                        body.put("availDomain",
+                                toJsonArray(splitCsv(availEdit.getText().toString())));
+                        body.put("sort", parseIntOr(sortEdit, 0));
+                        JSONArray permIds = new JSONArray();
+                        if (adminPermFlat.isEmpty() && !isNew) {
+                            JSONArray old = role.optJSONArray("permIds");
+                            if (old != null) permIds = old;
+                        } else {
+                            for (int i = 0; i < permChecks.size(); i++) {
+                                if (permChecks.get(i).isChecked()) {
+                                    permIds.put(permCheckIds.get(i));
+                                }
+                            }
+                        }
+                        body.put("permIds", permIds);
+                        confirm(isNew ? L("新增角色", "Add role") : L("保存角色", "Save role"),
+                                L("保存角色「" + name + "」？用这个角色的用户的权限会马上跟着变。",
+                                        "Save role " + name + "?"),
+                                L("保存", "Save"), () ->
+                                        adminApi(isNew ? "POST" : "PUT",
+                                                isNew ? "/api/role/add" : "/api/role/set",
+                                                body, r -> {
+                                                    if (r.ok()) {
+                                                        dialog.dismiss();
+                                                        toast(L("角色已保存", "Role saved"));
+                                                        showAdminRoles();
+                                                    } else {
+                                                        adminToastFail(r, L("保存失败", "Save failed"));
+                                                    }
+                                                }));
+                    } catch (Exception ignored) {}
+                });
+    }
+
+
+    // ------------------------------------------------------------- 注册密钥
+
+    private void showAdminRegKeys() {
+        if (!requireAdmin()) return;
+        LinearLayout content = adminPage(L("注册密钥", "Invite codes"), "adminRegKeys");
+        content.addView(text(L("注册密钥就是注册码：别人注册账号时填这个码才能注册（看系统设置里怎么设的）。",
+                "Invite codes let people register when required."),
+                15, false, C_SECONDARY));
+        Button addBtn = bigButton("＋ " + L("生成注册密钥", "Create invite code"), true);
+        addBtn.setOnClickListener(v -> showAddRegKeyDialog());
+        content.addView(addBtn, matchWrapMargin(10));
+        Button clearBtn = smallBtn(L("清理已过期/用完的密钥", "Clear expired/used codes"),
+                false, false);
+        clearBtn.setOnClickListener(v -> confirm(
+                L("清理密钥", "Clear codes"),
+                L("删掉所有已过期和次数用完的注册密钥？",
+                        "Delete all expired and used-up codes?"),
+                L("清理", "Clear"), () ->
+                        adminApi("DELETE", "/api/regKey/clearNotUse", null, r -> {
+                            if (r.ok()) { toast(L("已清理", "Cleared")); showAdminRegKeys(); }
+                            else adminToastFail(r, L("清理失败", "Clear failed"));
+                        })));
+        content.addView(clearBtn, matchWrapMargin(8));
+        adminStatus = text(L("正在读取注册密钥…", "Loading codes…"), 16, false, C_SECONDARY);
+        content.addView(adminStatus, matchWrapMargin(10));
+        LinearLayout holder = column();
+        content.addView(holder);
+        adminApi("GET", "/api/role/selectUse", null, roleResp -> {
+            if (roleResp.ok() && roleResp.data instanceof JSONArray) {
+                adminRoleNames.clear();
+                adminRoleOptions.clear();
+                JSONArray arr = (JSONArray) roleResp.data;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    adminRoleOptions.add(o);
+                    adminRoleNames.put(o.optLong("roleId", 0), optStr(o, "name"));
+                }
+            }
+            adminApi("GET", "/api/regKey/list", null, r -> {
+                if (!"adminRegKeys".equals(screen)) return;
+                if (!r.ok() || !(r.data instanceof JSONArray)) {
+                    adminStatus.setText(plainError(r, L("注册密钥读取失败，请检查网络后再试。",
+                            "Failed to load invite codes.")));
+                    return;
+                }
+                JSONArray list = (JSONArray) r.data;
+                adminStatus.setText(L("共 ", "") + list.length() + L(" 个注册密钥", " codes"));
+                holder.removeAllViews();
+                if (list.length() == 0) {
+                    holder.addView(text(L("还没有注册密钥，点上面生成一个。",
+                            "No codes yet."), 16, false, C_SECONDARY), matchWrapMargin(8));
+                }
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject k = list.optJSONObject(i);
+                    if (k != null) holder.addView(adminRegKeyCard(k), matchWrapMargin(10));
+                }
+            });
+        });
+    }
+
+    private LinearLayout adminRegKeyCard(JSONObject k) {
+        long regKeyId = k.optLong("regKeyId", 0);
+        String code = optStr(k, "code");
+        LinearLayout card = adminCard();
+        TextView codeView = text(code, 20, true, C_TEXT);
+        codeView.setTextIsSelectable(true);
+        card.addView(codeView);
+        String roleName = optStr(k, "roleName");
+        if (roleName.isEmpty()) {
+            roleName = adminRoleNames.containsKey(k.optLong("roleId", 0))
+                    ? adminRoleNames.get(k.optLong("roleId", 0)) : "";
+        }
+        if (!roleName.isEmpty()) card.addView(kvText(L("注册后角色", "Role"), roleName));
+        card.addView(kvText(L("剩余次数", "Uses left"),
+                String.valueOf(k.optLong("count", 0))));
+        String expire = optStr(k, "expireTime");
+        card.addView(kvText(L("过期时间", "Expires"),
+                expire.isEmpty() ? L("已过期", "Expired") : formatDetailDate(expire)));
+        String created = optStr(k, "createTime");
+        if (!created.isEmpty()) {
+            card.addView(kvText(L("生成时间", "Created"), formatDetailDate(created)));
+        }
+        Button copyBtn = smallBtn(L("复制密钥", "Copy code"), true, false);
+        copyBtn.setOnClickListener(v -> {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                    getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("regKey", code));
+                toast(L("已复制：" + code, "Copied: " + code));
+            }
+        });
+        Button historyBtn = smallBtn(L("使用记录", "Usage"), false, false);
+        historyBtn.setOnClickListener(v ->
+                adminApi("GET", "/api/regKey/history?regKeyId=" + regKeyId, null, r -> {
+                    if (!r.ok() || !(r.data instanceof JSONArray)) {
+                        adminToastFail(r, L("使用记录读取失败", "Failed to load usage"));
+                        return;
+                    }
+                    JSONArray list = (JSONArray) r.data;
+                    StringBuilder sb = new StringBuilder();
+                    if (list.length() == 0) {
+                        sb.append(L("还没有人用这个密钥注册。", "Nobody used this code yet."));
+                    }
+                    for (int i = 0; i < list.length(); i++) {
+                        JSONObject o = list.optJSONObject(i);
+                        if (o == null) continue;
+                        if (sb.length() > 0) sb.append("\n");
+                        sb.append(optStr(o, "email")).append("  ")
+                                .append(formatDetailDate(optStr(o, "createTime")));
+                    }
+                    new AlertDialog.Builder(this)
+                            .setTitle(L("使用记录", "Usage") + "：" + code)
+                            .setMessage(sb.toString())
+                            .setPositiveButton(L("知道了", "OK"), null)
+                            .show();
+                }));
+        Button delBtn = smallBtn(L("删除", "Delete"), false, true);
+        delBtn.setOnClickListener(v -> confirm(
+                L("删除注册密钥", "Delete code"),
+                L("删除注册密钥 " + code + "？删掉后别人就不能再用它注册了。",
+                        "Delete invite code " + code + "?"),
+                L("删除", "Delete"), () ->
+                        adminApi("DELETE", "/api/regKey/delete?regKeyIds=" + regKeyId, null, r -> {
+                            if (r.ok()) { toast(L("已删除", "Deleted")); showAdminRegKeys(); }
+                            else adminToastFail(r, L("删除失败", "Delete failed"));
+                        })));
+        addBtnRows(card, copyBtn, historyBtn, delBtn);
+        return card;
+    }
+
+    private String randomRegCode() {
+        String chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+        StringBuilder sb = new StringBuilder();
+        java.security.SecureRandom rnd = new java.security.SecureRandom();
+        for (int i = 0; i < 12; i++) sb.append(chars.charAt(rnd.nextInt(chars.length())));
+        return sb.toString();
+    }
+
+    private void showAddRegKeyDialog() {
+        LinearLayout form = column();
+        EditText codeEdit = formEdit(form, L("注册密钥", "Invite code"),
+                randomRegCode(), "", false, false);
+        Button regenBtn = smallBtn(L("换一个随机密钥", "Random code"), false, false);
+        regenBtn.setOnClickListener(v -> codeEdit.setText(randomRegCode()));
+        form.addView(regenBtn, matchWrapMargin(6));
+        int[] roleSel = {0};
+        if (!adminRoleOptions.isEmpty()) {
+            String[] labels = new String[adminRoleOptions.size()];
+            int def = 0;
+            for (int i = 0; i < labels.length; i++) {
+                labels[i] = optStr(adminRoleOptions.get(i), "name");
+                if (adminRoleOptions.get(i).optInt("isDefault", 0) == 1) def = i;
+            }
+            formChoice(form, L("注册后角色", "Role after registering"), labels, def, roleSel);
+        }
+        EditText countEdit = formEdit(form, L("可用次数", "Uses"), "1", "1", false, false);
+        countEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
+        int[] expireSel = {1};
+        final int[] expireDays = {7, 30, 90, 365};
+        formChoice(form, L("有效期", "Valid for"),
+                new String[]{L("7 天", "7 days"), L("30 天", "30 days"),
+                        L("90 天", "90 days"), L("365 天", "365 days")},
+                expireSel[0], expireSel);
+        formDialog(L("生成注册密钥", "Create invite code"), form,
+                L("生成", "Create"), dialog -> {
+                    String code = codeEdit.getText().toString().trim();
+                    int count = parseIntOr(countEdit, 0);
+                    if (code.isEmpty()) {
+                        toast(L("请先写注册密钥。", "Enter a code."));
+                        return;
+                    }
+                    if (count <= 0) {
+                        toast(L("可用次数至少 1 次。", "Uses must be at least 1."));
+                        return;
+                    }
+                    if (adminRoleOptions.isEmpty()) {
+                        toast(L("角色列表还没读到，请稍后再试。", "Roles not loaded yet."));
+                        return;
+                    }
+                    try {
+                        JSONObject body = new JSONObject();
+                        body.put("code", code);
+                        body.put("roleId", adminRoleOptions.get(
+                                Math.min(roleSel[0], adminRoleOptions.size() - 1))
+                                .optLong("roleId", 0));
+                        body.put("count", count);
+                        SimpleDateFormat f = new SimpleDateFormat(
+                                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT);
+                        f.setTimeZone(TimeZone.getTimeZone("UTC"));
+                        body.put("expireTime", f.format(new Date(
+                                System.currentTimeMillis()
+                                        + expireDays[expireSel[0]] * 86400000L)));
+                        adminApi("POST", "/api/regKey/add", body, r -> {
+                            if (r.ok()) {
+                                dialog.dismiss();
+                                toast(L("注册密钥已生成：" + code, "Code created: " + code));
+                                showAdminRegKeys();
+                            } else adminToastFail(r, L("生成失败", "Create failed"));
+                        });
+                    } catch (Exception ignored) {}
+                });
+    }
+
+    // ------------------------------------------------------------- 系统设置
+
+    static class SetField {
+        String key;
+        String label;
+        int kind; // 0 text, 1 number, 2 switch(open=0), 3 choice int, 4 secret text
+        EditText edit;
+        CheckBox check;
+        int[] choiceSel;
+        int[] choiceValues;
+        String origText = "";
+        int origInt = 0;
+        boolean secretSet = false;
+    }
+
+    private final List<SetField> adminSetFields = new ArrayList<>();
+    private JSONObject adminSettingOrig = null;
+    private final List<EditText> adminResendEdits = new ArrayList<>();
+    private final List<String> adminResendDomains = new ArrayList<>();
+    private EditText adminResendNewDomain;
+    private EditText adminResendNewToken;
+
+    private TextView adminSection(String title) {
+        TextView t = text(title, 19, true, C_TEXT);
+        t.setPadding(0, dp(20), 0, dp(2));
+        return t;
+    }
+
+    private void setTextField(LinearLayout parent, JSONObject orig, String key,
+                              String label, boolean multiline) {
+        SetField f = new SetField();
+        f.key = key; f.label = label; f.kind = 0;
+        JSONArray arr = orig.optJSONArray(key);
+        f.origText = arr != null ? joinJsonArray(arr) : optStr(orig, key);
+        f.edit = formEdit(parent, label, f.origText, "", false, multiline);
+        adminSetFields.add(f);
+    }
+
+    private void setNumberField(LinearLayout parent, JSONObject orig, String key,
+                                String label) {
+        SetField f = new SetField();
+        f.key = key; f.label = label; f.kind = 1;
+        f.origInt = orig.optInt(key, 0);
+        f.edit = formEdit(parent, label, String.valueOf(f.origInt), "", false, false);
+        f.edit.setInputType(InputType.TYPE_CLASS_NUMBER
+                | InputType.TYPE_NUMBER_FLAG_SIGNED);
+        adminSetFields.add(f);
+    }
+
+    /** Server convention for these switches: 0 = open/on, 1 = closed/off. */
+    private void setSwitchField(LinearLayout parent, JSONObject orig, String key,
+                                String label) {
+        SetField f = new SetField();
+        f.key = key; f.label = label; f.kind = 2;
+        f.origInt = orig.optInt(key, 1);
+        f.check = formCheck(parent, label, f.origInt == 0);
+        adminSetFields.add(f);
+    }
+
+    private void setChoiceField(LinearLayout parent, JSONObject orig, String key,
+                                String label, String[] options, int[] values) {
+        SetField f = new SetField();
+        f.key = key; f.label = label; f.kind = 3;
+        f.origInt = orig.optInt(key, values[0]);
+        f.choiceValues = values;
+        int sel = 0;
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] == f.origInt) sel = i;
+        }
+        f.choiceSel = new int[]{sel};
+        formChoice(parent, label, options, sel, f.choiceSel);
+        adminSetFields.add(f);
+    }
+
+    /** Secret: never echo the stored value; blank input keeps the old secret. */
+    private void setSecretField(LinearLayout parent, JSONObject orig, String key,
+                                String label) {
+        SetField f = new SetField();
+        f.key = key; f.label = label; f.kind = 4;
+        f.secretSet = !optStr(orig, key).isEmpty();
+        f.edit = formEdit(parent,
+                label + (f.secretSet ? L("（已设置，留空不改）", " (set; blank = keep)")
+                        : L("（未设置）", " (not set)")),
+                "", L("填新的才会覆盖旧的", "Fill to replace"), true, false);
+        adminSetFields.add(f);
+    }
+
+    private void showAdminSettings() {
+        if (!requireAdmin()) return;
+        LinearLayout content = adminPage(L("系统设置", "System settings"), "adminSettings");
+        adminStatus = text(L("正在读取系统设置…", "Loading settings…"), 16, false, C_SECONDARY);
+        content.addView(adminStatus);
+        LinearLayout holder = column();
+        content.addView(holder);
+        adminApi("GET", "/api/setting/query", null, r -> {
+            if (!"adminSettings".equals(screen)) return;
+            if (!r.ok() || !(r.data instanceof JSONObject)) {
+                adminStatus.setText(plainError(r, L("系统设置读取失败，请检查网络后再试。",
+                        "Failed to load settings.")));
+                return;
+            }
+            adminStatus.setText(L("改完点最下面「保存系统设置」。密钥不会显示出来，留空就是不改。",
+                    "Tap Save at the bottom. Secrets are never shown; blank keeps them."));
+            buildAdminSettingsForm(holder, (JSONObject) r.data);
+        });
+    }
+
+    private void buildAdminSettingsForm(LinearLayout holder, JSONObject orig) {
+        holder.removeAllViews();
+        adminSetFields.clear();
+        adminResendEdits.clear();
+        adminResendDomains.clear();
+        adminSettingOrig = orig;
+
+        holder.addView(adminSection(L("网站", "Site")));
+        JSONArray domains = orig.optJSONArray("domainList");
+        holder.addView(kvText(L("邮箱域名（服务器配置，不能在这里改）", "Domains (server config)"),
+                domains == null || domains.length() == 0 ? L("无", "none")
+                        : joinJsonArray(domains)));
+        setTextField(holder, orig, "title", L("网站标题", "Site title"), false);
+        setSwitchField(holder, orig, "register",
+                L("公开注册（打开后任何人都能自己注册账号！）", "Public registration"));
+        setChoiceField(holder, orig, "regKey", L("注册密钥", "Invite code"),
+                new String[]{L("开启", "On"), L("关闭", "Off"), L("可选", "Optional")},
+                new int[]{0, 1, 2});
+        setNumberField(holder, orig, "minEmailPrefix",
+                L("邮箱名前缀最少几个字", "Min email prefix length"));
+        setTextField(holder, orig, "emailPrefixFilter",
+                L("禁止注册的邮箱名前缀（逗号分开）", "Blocked prefixes"), true);
+
+        holder.addView(adminSection(L("收发邮件", "Mail")));
+        setSwitchField(holder, orig, "receive", L("接收邮件", "Receiving mail"));
+        setSwitchField(holder, orig, "send", L("发送邮件", "Sending mail"));
+        setSwitchField(holder, orig, "manyEmail",
+                L("一个用户多个邮箱", "Multiple mailboxes per user"));
+        setSwitchField(holder, orig, "addEmail", L("用户添加邮箱", "Users add mailboxes"));
+        setSwitchField(holder, orig, "noRecipient",
+                L("无人收件也收下", "Accept mail to unknown recipients"));
+        setNumberField(holder, orig, "trashCleanDays",
+                L("回收站自动清理（天，0 = 不清理）", "Trash auto-clean days"));
+        setNumberField(holder, orig, "autoCleanDays",
+                L("旧邮件自动清理（天，0 = 不清理）", "Old mail auto-clean days"));
+        setTextField(holder, orig, "autoCleanExclude",
+                L("自动清理排除的邮箱（逗号分开）", "Auto-clean exclusions"), true);
+        setSwitchField(holder, orig, "syncDelete",
+                L("删账户时同步删数据", "Sync-delete account data"));
+
+        holder.addView(adminSection(L("验证码", "Verification")));
+        String[] verifyOptions = {L("开启", "On"), L("关闭", "Off"),
+                L("失败次数到了才开", "After failures")};
+        int[] verifyValues = {0, 1, 2};
+        setChoiceField(holder, orig, "registerVerify",
+                L("注册验证码", "Register verification"), verifyOptions, verifyValues);
+        setNumberField(holder, orig, "regVerifyCount",
+                L("注册失败几次后要验证码", "Register failures before captcha"));
+        setChoiceField(holder, orig, "loginVerify",
+                L("登录验证码", "Login verification"), verifyOptions, verifyValues);
+        setNumberField(holder, orig, "loginVerifyCount",
+                L("登录失败几次后要验证码", "Login failures before captcha"));
+        setChoiceField(holder, orig, "addEmailVerify",
+                L("添加邮箱验证码", "Add-mailbox verification"), verifyOptions, verifyValues);
+        setNumberField(holder, orig, "addVerifyCount",
+                L("添加失败几次后要验证码", "Add failures before captcha"));
+        setTextField(holder, orig, "siteKey",
+                L("Turnstile 站点密钥（Site Key）", "Turnstile site key"), false);
+        setSecretField(holder, orig, "secretKey",
+                L("Turnstile 秘密密钥", "Turnstile secret key"));
+
+        holder.addView(adminSection(L("公告", "Announcement")));
+        setTextField(holder, orig, "noticeTitle", L("公告标题", "Notice title"), false);
+        setTextField(holder, orig, "noticeContent", L("公告内容", "Notice content"), true);
+
+        holder.addView(adminSection(L("转发", "Forwarding")));
+        setSwitchField(holder, orig, "forwardStatus", L("转发到其他邮箱", "Forward to email"));
+        setTextField(holder, orig, "forwardEmail",
+                L("转发到的邮箱（逗号分开）", "Forward addresses"), true);
+        setChoiceField(holder, orig, "ruleType", L("转发规则", "Forward rule"),
+                new String[]{L("全部转发", "Forward all"), L("只转发名单里的用户", "Listed users only")},
+                new int[]{0, 1});
+        setTextField(holder, orig, "ruleEmail",
+                L("转发名单（用户邮箱，逗号分开）", "Forward user list"), true);
+
+        holder.addView(adminSection("Telegram " + L("通知", "notifications")));
+        setSwitchField(holder, orig, "tgBotStatus", L("Telegram 来信通知", "Telegram alerts"));
+        setSecretField(holder, orig, "tgBotToken", L("Telegram 机器人令牌", "Telegram bot token"));
+        setTextField(holder, orig, "tgChatId", "Telegram Chat ID", false);
+        setTextField(holder, orig, "tgMsgFrom",
+                L("通知里发件人显示（only-name/show/hide）", "Sender display"), false);
+        setTextField(holder, orig, "tgMsgTo",
+                L("通知里收件人显示（show/hide）", "Recipient display"), false);
+        setTextField(holder, orig, "tgMsgText",
+                L("通知里正文显示（show/hide）", "Body display"), false);
+
+        holder.addView(adminSection(L("发信（Resend）", "Sending (Resend)")));
+        JSONObject tokens = orig.optJSONObject("resendTokens");
+        if (tokens != null) {
+            java.util.Iterator<String> keys = tokens.keys();
+            while (keys.hasNext()) {
+                String domain = keys.next();
+                EditText e = formEdit(holder,
+                        "Resend Token（" + domain + "）"
+                                + L("（已设置，留空不改）", " (set; blank = keep)"),
+                        "", L("填新的才会覆盖旧的", "Fill to replace"), true, false);
+                adminResendDomains.add(domain);
+                adminResendEdits.add(e);
+            }
+        }
+        adminResendNewDomain = formEdit(holder,
+                L("新增 Resend 域名（可空）", "New Resend domain (optional)"),
+                "", "example.com", false, false);
+        adminResendNewToken = formEdit(holder,
+                L("新增 Resend Token（可空）", "New Resend token (optional)"),
+                "", "", true, false);
+
+        holder.addView(adminSection(L("附件存储（S3/R2）", "Attachment storage (S3/R2)")));
+        holder.addView(kvText(L("服务器有没有 R2", "R2 available"),
+                orig.optBoolean("hasR2", false) ? L("有", "Yes") : L("没有", "No")));
+        setTextField(holder, orig, "bucket", "Bucket", false);
+        setTextField(holder, orig, "region", "Region", false);
+        setTextField(holder, orig, "endpoint", "Endpoint", false);
+        setTextField(holder, orig, "customDomain", L("自定义域名", "Custom domain"), false);
+        setSwitchField(holder, orig, "forcePathStyle", "Force Path Style");
+        setSecretField(holder, orig, "s3AccessKey", "S3 Access Key");
+        setSecretField(holder, orig, "s3SecretKey", "S3 Secret Key");
+
+        holder.addView(adminSection(L("第三方登录", "Third-party login")));
+        setSwitchField(holder, orig, "githubSwitch", "GitHub " + L("登录", "login"));
+        setTextField(holder, orig, "githubClientId", "GitHub Client ID", false);
+        setSecretField(holder, orig, "githubClientSecret", "GitHub Client Secret");
+        setSwitchField(holder, orig, "googleSwitch", "Google " + L("登录", "login"));
+        setTextField(holder, orig, "googleClientId", "Google Client ID", false);
+        setSecretField(holder, orig, "googleClientSecret", "Google Client Secret");
+        setSwitchField(holder, orig, "linuxdoSwitch", "LinuxDo " + L("登录", "login"));
+        setTextField(holder, orig, "linuxdoClientId", "LinuxDo Client ID", false);
+        setSecretField(holder, orig, "linuxdoClientSecret", "LinuxDo Client Secret");
+
+        holder.addView(adminSection("Webhook"));
+        setSwitchField(holder, orig, "webhookStatus", "Webhook " + L("通知", "alerts"));
+        setTextField(holder, orig, "webhookUrl", "Webhook URL", false);
+        setNumberField(holder, orig, "webhookRetry", L("失败重试次数", "Retries"));
+        setSecretField(holder, orig, "webhookSecret", "Webhook Secret");
+
+        holder.addView(adminSection(L("黑名单与 AI", "Blocklist & AI")));
+        setTextField(holder, orig, "blackSubject",
+                L("黑名单主题关键词（逗号分开）", "Blocked subjects"), true);
+        setTextField(holder, orig, "blackContent",
+                L("黑名单正文关键词（逗号分开）", "Blocked body keywords"), true);
+        setTextField(holder, orig, "blackFrom",
+                L("黑名单发件人（逗号分开）", "Blocked senders"), true);
+        setSwitchField(holder, orig, "aiCode", L("AI 提取验证码", "AI code extraction"));
+        setTextField(holder, orig, "aiCodeFilter",
+                L("AI 提取过滤（逗号分开）", "AI filter"), true);
+
+        Button saveBtn = bigButton(L("保存系统设置", "Save system settings"), true);
+        saveBtn.setOnClickListener(v -> saveAdminSettings());
+        holder.addView(saveBtn, matchWrapMargin(22));
+        holder.addView(text(L("背景图、登录页样式等外观设置请在网页版改，App 里不做。",
+                "Appearance settings are web-only."),
+                14, false, C_SECONDARY), matchWrapMargin(8));
+    }
+
+    private void saveAdminSettings() {
+        JSONObject body = new JSONObject();
+        List<String> changed = new ArrayList<>();
+        boolean registerOpening = false;
+        try {
+            for (SetField f : adminSetFields) {
+                if (f.kind == 0) {
+                    String v = f.edit.getText().toString();
+                    if (!v.equals(f.origText)) {
+                        body.put(f.key, v);
+                        changed.add(f.label);
+                    }
+                } else if (f.kind == 1) {
+                    int v = parseIntOr(f.edit, f.origInt);
+                    if (v != f.origInt) {
+                        body.put(f.key, v);
+                        changed.add(f.label);
+                    }
+                } else if (f.kind == 2) {
+                    int v = f.check.isChecked() ? 0 : 1;
+                    if (v != f.origInt) {
+                        body.put(f.key, v);
+                        changed.add(f.label);
+                        if ("register".equals(f.key) && v == 0) registerOpening = true;
+                    }
+                } else if (f.kind == 3) {
+                    int v = f.choiceValues[f.choiceSel[0]];
+                    if (v != f.origInt) {
+                        body.put(f.key, v);
+                        changed.add(f.label);
+                    }
+                } else if (f.kind == 4) {
+                    String v = f.edit.getText().toString().trim();
+                    if (!v.isEmpty()) {
+                        body.put(f.key, v);
+                        changed.add(f.label + L("（密钥）", " (secret)"));
+                    }
+                }
+            }
+            JSONObject resend = new JSONObject();
+            for (int i = 0; i < adminResendEdits.size(); i++) {
+                String v = adminResendEdits.get(i).getText().toString().trim();
+                if (!v.isEmpty()) {
+                    resend.put(adminResendDomains.get(i), v);
+                    changed.add("Resend Token（" + adminResendDomains.get(i) + "）");
+                }
+            }
+            String newDomain = adminResendNewDomain == null ? ""
+                    : adminResendNewDomain.getText().toString().trim();
+            String newToken = adminResendNewToken == null ? ""
+                    : adminResendNewToken.getText().toString().trim();
+            if (!newDomain.isEmpty() && !newToken.isEmpty()) {
+                resend.put(newDomain, newToken);
+                changed.add("Resend Token（" + newDomain + "）");
+            } else if (!newDomain.isEmpty() || !newToken.isEmpty()) {
+                toast(L("新增 Resend 要域名和 Token 都填。", "Fill both domain and token."));
+                return;
+            }
+            if (resend.length() > 0) body.put("resendTokens", resend);
+        } catch (Exception e) {
+            toast(L("设置整理失败，请重试。", "Could not prepare settings."));
+            return;
+        }
+        if (changed.isEmpty()) {
+            toast(L("没有改动，不用保存。", "No changes to save."));
+            return;
+        }
+        StringBuilder msg = new StringBuilder();
+        msg.append(L("要保存这些改动：\n", "Save these changes:\n"));
+        for (String c : changed) msg.append("· ").append(c).append("\n");
+        if (registerOpening) {
+            msg.append(L("\n⚠ 你打开了公开注册：任何人都能自己注册你域名的邮箱，"
+                            + "可能被拿去发垃圾邮件。确定要打开吗？",
+                    "\nWarning: public registration lets anyone sign up."));
+        }
+        msg.append(L("\n保存后马上生效。", "\nChanges apply immediately."));
+        confirm(L("保存系统设置", "Save system settings"), msg.toString(),
+                L("保存", "Save"), () ->
+                        adminApi("PUT", "/api/setting/set", body, r -> {
+                            if (r.ok()) {
+                                toast(L("系统设置已保存", "Settings saved"));
+                                showAdminSettings();
+                            } else adminToastFail(r, L("保存失败", "Save failed"));
+                        }));
+    }
+
 
     // ------------------------------------------------------------------ small helpers
 
