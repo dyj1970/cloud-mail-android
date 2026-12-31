@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build Cloud Mail 邮箱 (uk.dyj8.mail) without Gradle: aapt2 + javac + d8 + zipalign + apksigner.
+# Build Cloud Mail 邮箱 (app.cloudmail.mail) without Gradle: aapt2 + javac + d8 + zipalign + apksigner.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -9,7 +9,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
 BT="$PWD/toolchain/android-sdk/build-tools/34.0.0"
 ANDROID_JAR="$PWD/toolchain/android-sdk/platforms/android-34/android.jar"
 BUILD="$PWD/build"
-OUT_APK="$PWD/cloud-mail-android-v1.10.apk"
+OUT_APK="$PWD/cloud-mail-android-v2.0.apk"
 
 for f in "$JAVA_HOME/bin/java" "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$ANDROID_JAR"; do
   if [ ! -e "$f" ]; then echo "missing toolchain file: $f" >&2; exit 1; fi
@@ -50,7 +50,7 @@ if [ ! -f signing/dyj-mail.keystore ]; then
     -keystore signing/dyj-mail.keystore \
     -alias dyj-mail \
     -keyalg RSA -keysize 2048 -validity 10000 \
-    -dname "CN=dyj8.uk Mail, O=Personal, C=CN" \
+    -dname "CN=Cloud Mail Android, O=Personal, C=CN" \
     -storepass:file signing/keystore-password.txt \
     -keypass:file signing/keystore-password.txt
 fi

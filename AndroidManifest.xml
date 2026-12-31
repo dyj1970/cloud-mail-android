@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="uk.dyj8.mail"
-    android:versionCode="11"
-    android:versionName="1.10">
+    package="app.cloudmail.mail"
+    android:versionCode="12"
+    android:versionName="2.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -30,7 +30,7 @@
         </activity>
         <provider
             android:name=".ApkFileProvider"
-            android:authorities="uk.dyj8.mail.fileprovider"
+            android:authorities="app.cloudmail.mail.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true" />
         <receiver

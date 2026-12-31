@@ -1,8 +1,8 @@
 {
-  "versionName": "1.10",
-  "versionCode": 11,
-  "tag": "v1.10",
-  "apk": "cloud-mail-android-v1.10.apk",
-  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v1.10/cloud-mail-android-v1.10.apk",
-  "notes": "修复侧边栏滑不下去（文件夹刷新反复重建重置滚动）；菜单间距收紧。详见 CHANGELOG.md。"
+  "versionName": "2.0",
+  "versionCode": 12,
+  "tag": "v2.0",
+  "apk": "cloud-mail-android-v2.0.apk",
+  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v2.0/cloud-mail-android-v2.0.apk",
+  "notes": "换包名为 app.cloudmail.mail，不再带个人域名；需卸载旧版重装并重新添加账号登录，旧版自动更新会装成新 App、旧的需手动卸载。详见 CHANGELOG.md。"
 }
