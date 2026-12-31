@@ -1,8 +1,8 @@
 {
-  "versionName": "1.4",
-  "versionCode": 5,
-  "tag": "v1.4",
-  "apk": "cloud-mail-android-v1.4.apk",
-  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v1.4/cloud-mail-android-v1.4.apk",
-  "notes": "界面改成和 Cloud Mail 网页版一样：侧边栏、星标邮件、自定义文件夹、个人设置（语言/主题/公告/改密码/删账户）、右上角头像下拉添加账号、邮件详情工具栏（删除/星标/回复/转发/文件夹/写信/翻译）。详见 CHANGELOG.md。"
+  "versionName": "1.5",
+  "versionCode": 6,
+  "tag": "v1.5",
+  "apk": "cloud-mail-android-v1.5.apk",
+  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v1.5/cloud-mail-android-v1.5.apk",
+  "notes": "紧急修复 v1.4 收件箱连不上和顶部栏邮箱名/头像被挤没；新增新邮件通知（后台定时检查，默认5分钟，可选提示音/置顶/间隔，非即时推送）。详见 CHANGELOG.md。"
 }

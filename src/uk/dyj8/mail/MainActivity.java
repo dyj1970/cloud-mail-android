@@ -1,13 +1,17 @@
 package uk.dyj8.mail;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.RingtoneManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.os.Handler;
@@ -86,7 +90,7 @@ public class MainActivity extends Activity {
 
     // Only used to migrate accounts saved by v1.0/v1.1 (which had no server field).
     private static final String LEGACY_SERVER = "https://mail.dyj8.uk";
-    static final String APP_VERSION_NAME = "1.4";
+    static final String APP_VERSION_NAME = "1.5";
     private static final String UPDATE_API =
             "https://api.github.com/repos/dyj1970/cloud-mail-android/releases/latest";
     private static final String RELEASES_URL =
@@ -159,6 +163,7 @@ public class MainActivity extends Activity {
     }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService listExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private final List<Account> accounts = new ArrayList<>();
@@ -233,19 +238,76 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         applyTheme();
         loadAccounts();
-        showAccountChooser();
+        MailNotifier.schedule(this);
+        if (!openAccountFromIntent(getIntent())) {
+            showAccountChooser();
+        }
+        MailNotifier.checkAsync(this);
+        maybeRequestNotificationPermission();
         checkForUpdate(false);
     }
 
     @Override
     protected void onDestroy() {
         executor.shutdownNow();
+        listExecutor.shutdownNow();
         super.onDestroy();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openAccountFromIntent(intent);
+    }
+
+    /** Notification tap: switch to that account's inbox. Returns true if handled. */
+    private boolean openAccountFromIntent(Intent intent) {
+        if (intent == null) return false;
+        String key = intent.getStringExtra("account_key");
+        if (key == null || key.isEmpty()) return false;
+        for (int i = 0; i < accounts.size(); i++) {
+            if (accountKey(accounts.get(i)).equalsIgnoreCase(key)) {
+                currentIndex = i;
+                folder = FOLDER_INBOX;
+                searchText = "";
+                selectedIds.clear();
+                saveAccounts();
+                showList(true);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void maybeRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33 || !MailNotifier.enabled(this)) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (sp.getBoolean("notify_perm_asked", false)) return;
+        sp.edit().putBoolean("notify_perm_asked", true).apply();
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 7002);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 7001 && resultCode == RESULT_OK && data != null) {
+            Uri uri = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(MailNotifier.KEY_SOUND, uri == null ? "silent" : uri.toString())
+                    .apply();
+            toast(L("提示音已保存", "Notification sound saved"));
+            if ("settings".equals(screen)) showSettings();
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        // Opening the app clears pinned new-mail notifications.
+        MailNotifier.cancelAll(this);
         if (pendingInstallFile != null && pendingInstallFile.exists()
                 && getPackageManager().canRequestPackageInstalls()) {
             File f = pendingInstallFile;
@@ -402,6 +464,11 @@ public class MainActivity extends Activity {
         Resp r = new Resp();
         HttpURLConnection conn = null;
         try {
+            if (server == null || server.isEmpty() || path == null || !path.startsWith("/")) {
+                r.code = 500;
+                r.message = "请求地址写错了：" + path;
+                return r;
+            }
             String base = server.endsWith("/") ? server.substring(0, server.length() - 1) : server;
             URL url = new URL(base + path);
             conn = (HttpURLConnection) url.openConnection();
@@ -564,7 +631,11 @@ public class MainActivity extends Activity {
 
     private String plainError(Resp r, String fallback) {
         if (r == null) return fallback;
-        if (r.networkError) return "没网，或者连不上邮箱服务器。请检查网络后再试。";
+        if (r.networkError) {
+            String why = r.message == null ? "" : r.message;
+            return "没网，或者连不上邮箱服务器。请检查网络后再试。"
+                    + (why.isEmpty() ? "" : "（原因：" + why + "）");
+        }
         String m = r.message == null ? "" : r.message;
         String low = m.toLowerCase(Locale.ROOT);
         if (r.code == 401) return "登录过期了。请重新输入密码。";
@@ -589,6 +660,10 @@ public class MainActivity extends Activity {
             return "邮箱或密码不对，请检查后再试。";
         }
         if (!m.isEmpty() && containsChinese(m) && m.length() <= 80) return m;
+        if (r.code > 0) {
+            return fallback + "（服务器返回 " + r.code
+                    + (m.isEmpty() ? "" : "：" + m) + "）";
+        }
         return fallback;
     }
 
@@ -644,6 +719,8 @@ public class MainActivity extends Activity {
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setAllCaps(false);
         b.setSingleLine(true);
+        b.setMinimumWidth(0);
+        b.setMinWidth(0);
         b.setMinHeight(dp(48));
         b.setPadding(dp(10), dp(7), dp(10), dp(7));
         if (primary) {
@@ -1286,6 +1363,83 @@ public class MainActivity extends Activity {
         noticeBtn.setOnClickListener(v -> showNoticeDialog());
         body.addView(settingsRow(L("公告信息", "Announcement"), noticeBtn));
 
+
+        body.addView(settingsSection(L("新邮件通知", "New mail notifications")));
+        body.addView(text(L("后台定时检查新邮件，有新邮件弹出通知并响提示音。不是即时推送，最快按下面间隔检查。间隔越短越耗电。",
+                "Checks in the background and notifies with sound. Not instant push; shortest interval uses more battery."),
+                15, false, C_SECONDARY));
+        CheckBox notifyCb = settingsCheck(L("收到新邮件时通知我", "Notify me on new mail"),
+                MailNotifier.enabled(this));
+        notifyCb.setOnCheckedChangeListener((v, checked) -> {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(MailNotifier.KEY_ENABLED, checked).apply();
+            if (checked) {
+                MailNotifier.resetBaselines(this);
+                MailNotifier.schedule(this);
+                MailNotifier.checkAsync(this);
+                if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
+                        Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{
+                            Manifest.permission.POST_NOTIFICATIONS}, 7002);
+                }
+                toast(L("新邮件通知已打开", "Notifications on"));
+            } else {
+                MailNotifier.schedule(this);
+                MailNotifier.cancelAll(this);
+                toast(L("新邮件通知已关闭", "Notifications off"));
+            }
+            showSettings();
+        });
+        body.addView(notifyCb, matchWrapMargin(6));
+
+        Button soundBtn = bigButton(notifySoundName(), false);
+        soundBtn.setSingleLine(true);
+        soundBtn.setEllipsize(TextUtils.TruncateAt.END);
+        soundBtn.setOnClickListener(v -> pickNotifySound());
+        body.addView(settingsRow(L("提示音", "Sound"), soundBtn));
+
+        CheckBox pinCb = settingsCheck(L("通知置顶（横幅弹出，点开才消失）",
+                "Pin notification (banner, stays until opened)"),
+                MailNotifier.pinned(this));
+        pinCb.setOnCheckedChangeListener((v, checked) -> {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean(MailNotifier.KEY_PINNED, checked).apply();
+            toast(checked ? L("通知会置顶显示", "Notifications will stay pinned")
+                    : L("通知为普通提醒", "Normal notifications"));
+        });
+        body.addView(pinCb, matchWrapMargin(4));
+
+        LinearLayout intervalRow = row();
+        int curInterval = MailNotifier.intervalMin(this);
+        int[] intervals = {1, 5, 15};
+        for (int i = 0; i < intervals.length; i++) {
+            final int mins = intervals[i];
+            Button ib = bigButton(mins + L("分钟", " min"), curInterval == mins);
+            ib.setOnClickListener(v -> {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putInt(MailNotifier.KEY_INTERVAL, mins).apply();
+                MailNotifier.schedule(this);
+                showSettings();
+            });
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) ip.leftMargin = dp(10);
+            intervalRow.addView(ib, ip);
+        }
+        body.addView(settingsRow(L("检查间隔", "Check every"), intervalRow));
+
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(
+                Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            Button permBtn = bigButton(L("允许通知权限", "Allow notifications"), true);
+            permBtn.setOnClickListener(v -> requestPermissions(
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS}, 7002));
+            body.addView(settingsRow(L("通知权限还没开", "Permission needed"), permBtn));
+        }
+        body.addView(text(L("提醒：如果手机把 App 后台杀掉，通知会迟到或不来。请在手机设置里允许这个 App 自启动、后台运行，不要省电限制它。",
+                "If the phone kills the app in the background, notifications may be late. Allow autostart / background running and exempt it from battery saver."),
+                15, false, C_SECONDARY), matchWrapMargin(8));
+
         body.addView(settingsSection(L("删除账户", "Delete account")));
         body.addView(text(L("删除后这个邮箱账号就不能再登录了，邮件也找不回来。想清楚再删。",
                 "Deleting removes this mailbox account and its mail. Think twice."),
@@ -1327,6 +1481,58 @@ public class MainActivity extends Activity {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                 .putBoolean("ui_english", english).apply();
         showSettings();
+    }
+
+
+    private CheckBox settingsCheck(String label, boolean checked) {
+        CheckBox cb = new CheckBox(this);
+        cb.setText(label);
+        cb.setTextSize(17);
+        cb.setTypeface(Typeface.DEFAULT_BOLD);
+        cb.setTextColor(C_TEXT);
+        cb.setMinHeight(dp(50));
+        cb.setChecked(checked);
+        return cb;
+    }
+
+    private String notifySoundName() {
+        String pref = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(MailNotifier.KEY_SOUND, "");
+        if ("silent".equals(pref)) return L("无声（点这里换）", "Silent (tap to change)");
+        Uri uri = (pref == null || pref.isEmpty())
+                ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                : Uri.parse(pref);
+        try {
+            android.media.Ringtone rt = RingtoneManager.getRingtone(this, uri);
+            String title = rt == null ? "" : rt.getTitle(this);
+            if (title != null && !title.isEmpty()) return title + L("（点这里换）", " (tap)");
+        } catch (Exception ignored) {}
+        return L("系统默认提示音（点这里换）", "Default sound (tap to change)");
+    }
+
+    private void pickNotifySound() {
+        String pref = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getString(MailNotifier.KEY_SOUND, "");
+        Intent i = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
+        i.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION);
+        i.putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE,
+                L("选新邮件提示音", "Pick notification sound"));
+        i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true);
+        i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+        if ("silent".equals(pref)) {
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, (Uri) null);
+        } else if (pref != null && !pref.isEmpty()) {
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(pref));
+        } else {
+            i.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI,
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION));
+        }
+        try {
+            startActivityForResult(i, 7001);
+        } catch (Exception e) {
+            toast(L("打不开系统铃声选择，请到手机设置里选提示音。",
+                    "Could not open the system sound picker."));
+        }
     }
 
     /** Password field with show-password checkbox, for dialogs. */
@@ -1738,9 +1944,14 @@ public class MainActivity extends Activity {
         b.setSingleLine(true);
         b.setTextColor(color);
         b.setBackgroundColor(Color.TRANSPARENT);
-        b.setMinWidth(dp(46));
-        b.setMinHeight(dp(48));
-        b.setPadding(dp(4), dp(4), dp(4), dp(4));
+        // Material Button defaults to 88dp min width; without clearing it the
+        // top-bar icons fill the screen and squeeze out title + avatar (v1.4 bug).
+        b.setMinimumWidth(0);
+        b.setMinWidth(0);
+        b.setMinimumHeight(0);
+        b.setMinHeight(0);
+        b.setPadding(0, 0, 0, 0);
+        b.setGravity(Gravity.CENTER);
         return b;
     }
 
@@ -1752,9 +1963,7 @@ public class MainActivity extends Activity {
         GradientDrawable d = roundedBg(dark ? Color.parseColor("#33333F") : C_BG, 8);
         d.setStroke(dp(1), dark ? Color.parseColor("#555566") : C_BORDER);
         av.setBackground(d);
-        av.setMinWidth(dp(42));
-        av.setMinHeight(dp(42));
-        box.addView(av);
+        box.addView(av, new LinearLayout.LayoutParams(dp(40), dp(40)));
         TextView caret = text("▾", 14, true, dark ? Color.WHITE : C_SECONDARY);
         caret.setPadding(dp(2), 0, dp(2), 0);
         box.addView(caret);
@@ -1770,15 +1979,15 @@ public class MainActivity extends Activity {
     private LinearLayout topBar(String title, Runnable onMenu, boolean withSearch) {
         LinearLayout bar = row();
         bar.setBackgroundColor(C_BG);
-        bar.setPadding(dp(6), dp(6), dp(8), dp(6));
+        bar.setPadding(dp(4), dp(6), dp(6), dp(6));
         Button menuBtn = iconButton("☰", C_TEXT);
         menuBtn.setContentDescription(L("菜单", "Menu"));
         menuBtn.setOnClickListener(v -> { if (onMenu != null) onMenu.run(); });
-        bar.addView(menuBtn);
+        bar.addView(menuBtn, new LinearLayout.LayoutParams(dp(44), dp(48)));
         LinearLayout titleCol = column();
         titleCol.setBackgroundColor(Color.TRANSPARENT);
         Account cur = currentAccount();
-        TextView mailName = text(cur == null ? title : cur.email, 17, true, C_TEXT);
+        TextView mailName = text(cur == null ? title : cur.email, 16, true, C_TEXT);
         mailName.setSingleLine(true);
         mailName.setEllipsize(TextUtils.TruncateAt.END);
         titleCol.addView(mailName);
@@ -1794,7 +2003,7 @@ public class MainActivity extends Activity {
             Button refreshBtn = iconButton("⟳", C_TEXT);
             refreshBtn.setContentDescription(L("刷新", "Refresh"));
             refreshBtn.setOnClickListener(v -> loadList(false));
-            bar.addView(refreshBtn);
+            bar.addView(refreshBtn, new LinearLayout.LayoutParams(dp(42), dp(48)));
         }
         Button composeBtn = iconButton("✎", C_TEXT);
         composeBtn.setContentDescription(L("写信", "Compose"));
@@ -1803,7 +2012,7 @@ public class MainActivity extends Activity {
             composeReturnToDetail = false;
             showCompose(null);
         });
-        bar.addView(composeBtn);
+        bar.addView(composeBtn, new LinearLayout.LayoutParams(dp(42), dp(48)));
         if (withSearch) {
             Button searchBtn = iconButton("🔍", C_TEXT);
             searchBtn.setTextSize(17);
@@ -1818,10 +2027,13 @@ public class MainActivity extends Activity {
                     showList(false);
                 }
             });
-            bar.addView(searchBtn);
+            bar.addView(searchBtn, new LinearLayout.LayoutParams(dp(42), dp(48)));
         }
         Account acc = currentAccount();
-        if (acc != null) bar.addView(avatarBox(acc, false));
+        if (acc != null) {
+            bar.addView(avatarBox(acc, false), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
         return bar;
     }
 
@@ -2771,7 +2983,7 @@ public class MainActivity extends Activity {
                     p.append("&createTime=").append(URLEncoder.encode(cursorTime, "UTF-8"));
                 }
             } else {
-                p.append("accountId=").append(acc.accountId);
+                p.append("/api/email/list?accountId=").append(acc.accountId);
                 p.append("&allReceive=").append(acc.allReceive);
                 p.append("&emailId=").append(cursorId);
                 p.append("&timeSort=0");
@@ -2825,7 +3037,7 @@ public class MainActivity extends Activity {
             updateListStatus();
             return;
         }
-        executor.execute(() -> {
+        listExecutor.execute(() -> {
             Resp result;
             List<JSONObject> fetched = new ArrayList<>();
             int total = -1;
