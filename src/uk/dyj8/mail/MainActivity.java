@@ -34,6 +34,7 @@ import android.webkit.WebViewClient;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.HorizontalScrollView;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -85,7 +86,7 @@ public class MainActivity extends Activity {
 
     // Only used to migrate accounts saved by v1.0/v1.1 (which had no server field).
     private static final String LEGACY_SERVER = "https://mail.dyj8.uk";
-    static final String APP_VERSION_NAME = "1.3";
+    static final String APP_VERSION_NAME = "1.4";
     private static final String UPDATE_API =
             "https://api.github.com/repos/dyj1970/cloud-mail-android/releases/latest";
     private static final String RELEASES_URL =
@@ -95,16 +96,67 @@ public class MainActivity extends Activity {
     private static final int FOLDER_INBOX = 0;
     private static final int FOLDER_SENT = 1;
     private static final int FOLDER_TRASH = 2;
+    private static final int FOLDER_DRAFT = 3;
+    private static final int FOLDER_STAR = 4;
+    private static final int FOLDER_CUSTOM = 5;
 
-    private static final int C_PRIMARY = Color.parseColor("#1565C0");
-    private static final int C_PRIMARY_DARK = Color.parseColor("#0D47A1");
-    private static final int C_BG = Color.WHITE;
-    private static final int C_LIGHT = Color.parseColor("#EEF3F8");
-    private static final int C_UNREAD_BG = Color.parseColor("#E3F0FF");
-    private static final int C_TEXT = Color.parseColor("#111111");
-    private static final int C_SECONDARY = Color.parseColor("#555555");
-    private static final int C_DANGER = Color.parseColor("#C62828");
-    private static final int C_BORDER = Color.parseColor("#C9D4E0");
+    private int C_PRIMARY = Color.parseColor("#1565C0");
+    private int C_PRIMARY_DARK = Color.parseColor("#0D47A1");
+    private int C_BG = Color.WHITE;
+    private int C_LIGHT = Color.parseColor("#EEF3F8");
+    private int C_UNREAD_BG = Color.parseColor("#E3F0FF");
+    private int C_TEXT = Color.parseColor("#111111");
+    private int C_SECONDARY = Color.parseColor("#555555");
+    private final int C_DANGER = Color.parseColor("#C62828");
+    private int C_BORDER = Color.parseColor("#C9D4E0");
+    private int C_EDIT_BG = Color.WHITE;
+    private int C_SELECT_BG = Color.parseColor("#FFF3CD");
+    private int C_BAR_BG = Color.parseColor("#FFF8E1");
+
+    private boolean darkTheme = false;
+    private boolean englishUi = false;
+
+    /** Recompute palette from the saved theme. Called before building a screen. */
+    private void applyTheme() {
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        darkTheme = sp.getBoolean("ui_dark", false);
+        englishUi = sp.getBoolean("ui_english", false);
+        if (darkTheme) {
+            C_PRIMARY = Color.parseColor("#1976D2");
+            C_PRIMARY_DARK = Color.parseColor("#90CAF9");
+            C_BG = Color.parseColor("#121218");
+            C_LIGHT = Color.parseColor("#23232E");
+            C_UNREAD_BG = Color.parseColor("#1B2A3D");
+            C_TEXT = Color.parseColor("#F0F0F0");
+            C_SECONDARY = Color.parseColor("#AAAAAA");
+            C_BORDER = Color.parseColor("#3A3A46");
+            C_EDIT_BG = Color.parseColor("#1E1E28");
+            C_SELECT_BG = Color.parseColor("#274B73");
+            C_BAR_BG = Color.parseColor("#3A2E1A");
+        } else {
+            C_PRIMARY = Color.parseColor("#1565C0");
+            C_PRIMARY_DARK = Color.parseColor("#0D47A1");
+            C_BG = Color.WHITE;
+            C_LIGHT = Color.parseColor("#EEF3F8");
+            C_UNREAD_BG = Color.parseColor("#E3F0FF");
+            C_TEXT = Color.parseColor("#111111");
+            C_SECONDARY = Color.parseColor("#555555");
+            C_BORDER = Color.parseColor("#C9D4E0");
+            C_EDIT_BG = Color.WHITE;
+            C_SELECT_BG = C_SELECT_BG;
+            C_BAR_BG = C_BAR_BG;
+        }
+        try {
+            setTheme(darkTheme
+                    ? android.R.style.Theme_Material_NoActionBar
+                    : android.R.style.Theme_Material_Light_NoActionBar);
+        } catch (Exception ignored) {}
+    }
+
+    /** UI language helper: Chinese by default, English when switched in settings. */
+    private String L(String zh, String en) {
+        return englishUi ? en : zh;
+    }
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -129,6 +181,18 @@ public class MainActivity extends Activity {
     private String translatedSubject = "";
     private String translatedBody = "";
     private boolean updatePromptShown = false;
+    private long customFolderId = 0;
+    private String customFolderName = "";
+    private final List<JSONObject> folderCache = new ArrayList<>();
+    private boolean drawerFoldersExpanded = false;
+    private boolean drawerMoreExpanded = true;
+    private String composePrefillTo = null;
+    private String composePrefillSubject = null;
+    private String composePrefillContent = null;
+    private String composeTitleOverride = null;
+    private long composeDraftId = 0;
+    private boolean composeIsForward = false;
+
     private boolean updateChecking = false;
     private File pendingInstallFile = null;
 
@@ -144,6 +208,7 @@ public class MainActivity extends Activity {
     private Button selectionRestoreButton;
     private Button selectionDeleteButton;
     private Button selectionCancelButton;
+    private Button selectionMoveButton;
 
     static class Account {
         String email = "";
@@ -166,6 +231,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyTheme();
         loadAccounts();
         showAccountChooser();
         checkForUpdate(false);
@@ -190,12 +256,16 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if ("detail".equals(screen) || "compose".equals(screen)) {
+        if (drawerPanel != null && drawerPanel.getVisibility() == View.VISIBLE) {
+            setDrawerOpen(false);
+        } else if ("detail".equals(screen) || "compose".equals(screen)) {
             if ("compose".equals(screen) && composeReturnToDetail && detailMail != null) {
                 showDetail(detailMail, false);
             } else {
                 showList(false);
             }
+        } else if ("settings".equals(screen)) {
+            showList(false);
         } else if ("add".equals(screen) || "list".equals(screen)) {
             showAccountChooser();
         } else {
@@ -597,7 +667,7 @@ public class MainActivity extends Activity {
         e.setInputType(inputType);
         e.setMinHeight(dp(50));
         e.setPadding(dp(12), dp(9), dp(12), dp(9));
-        GradientDrawable d = roundedBg(Color.WHITE, 10);
+        GradientDrawable d = roundedBg(C_EDIT_BG, 10);
         d.setStroke(dp(1), C_BORDER);
         e.setBackground(d);
         return e;
@@ -649,6 +719,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ account chooser / add / register
 
     private void showAccountChooser() {
+        applyTheme();
         screen = "chooser";
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = column();
@@ -730,6 +801,7 @@ public class MainActivity extends Activity {
 
     private void showAddAccount(String prefillServer, String prefillEmail,
                                 String notice, boolean registerMode) {
+        applyTheme();
         screen = "add";
         ScrollView scroll = new ScrollView(this);
         LinearLayout root = column();
@@ -1001,6 +1073,460 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+
+    // ------------------------------------------------------------------ avatar card
+
+    /** Right-top avatar dropdown like the web UI, plus account switching/add. */
+    private void showAvatarCard() {
+        Account acc = currentAccount();
+        if (acc == null) { showAccountChooser(); return; }
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout card = column();
+        card.setPadding(dp(20), dp(16), dp(20), dp(16));
+        scroll.addView(card);
+
+        TextView av = text(avatarLetter(acc), 26, true, C_TEXT);
+        av.setGravity(Gravity.CENTER);
+        GradientDrawable avBg = roundedBg(C_BG, 10);
+        avBg.setStroke(dp(1), C_BORDER);
+        av.setBackground(avBg);
+        av.setMinWidth(dp(64));
+        av.setMinHeight(dp(64));
+        LinearLayout avRow = row();
+        avRow.setGravity(Gravity.CENTER);
+        avRow.addView(av);
+        card.addView(avRow);
+
+        String displayName = !acc.name.isEmpty() ? acc.name
+                : acc.email.substring(0, Math.max(0, acc.email.indexOf('@')));
+        TextView nameView = text(displayName, 19, true, C_TEXT);
+        nameView.setGravity(Gravity.CENTER);
+        card.addView(nameView, matchWrapMargin(8));
+        TextView emailView = text(acc.email, 16, false, C_SECONDARY);
+        emailView.setGravity(Gravity.CENTER);
+        emailView.setSingleLine(true);
+        emailView.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(emailView, matchWrapMargin(2));
+
+        TextView roleView = text(L("正在读取账号信息…", "Loading account info…"),
+                15, false, C_PRIMARY_DARK);
+        roleView.setGravity(Gravity.CENTER);
+        card.addView(roleView, matchWrapMargin(10));
+        TextView limitView = text("", 15, false, C_TEXT);
+        limitView.setGravity(Gravity.CENTER);
+        card.addView(limitView, matchWrapMargin(4));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setView(scroll)
+                .create();
+
+        // Other saved accounts: switch directly from here.
+        boolean hasOthers = accounts.size() > 1;
+        if (hasOthers) {
+            card.addView(text(L("切换账号", "Switch account"), 16, true, C_TEXT),
+                    matchWrapMargin(16));
+            for (int i = 0; i < accounts.size(); i++) {
+                if (i == currentIndex) continue;
+                final int idx = i;
+                Account other = accounts.get(i);
+                Button b = bigButton(other.email + "\n" + serverHost(other.server), false);
+                b.setSingleLine(false);
+                b.setMinHeight(dp(56));
+                b.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    currentIndex = idx;
+                    saveAccounts();
+                    goFolder(FOLDER_INBOX);
+                });
+                card.addView(b, matchWrapMargin(8));
+            }
+        }
+
+        Button addBtn = bigButton("＋ " + L("添加其他账号", "Add another account"), true);
+        addBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            showAddAccount(null, null, null, false);
+        });
+        card.addView(addBtn, matchWrapMargin(16));
+
+        Button regBtn = bigButton(L("注册新账号", "Register new account"), false);
+        regBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            showAddAccount(null, null, null, true);
+        });
+        card.addView(regBtn, matchWrapMargin(8));
+
+        Button updBtn = bigButton(L("检查更新", "Check for updates")
+                + " (v" + APP_VERSION_NAME + ")", false);
+        updBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            checkForUpdate(true);
+        });
+        card.addView(updBtn, matchWrapMargin(8));
+
+        Button removeBtn = bigButton(L("移除账号…", "Remove account…"), false);
+        removeBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            showRemoveMenu();
+        });
+        card.addView(removeBtn, matchWrapMargin(8));
+
+        Button exitBtn = bigButton(L("退出", "Log out"), true);
+        exitBtn.setOnClickListener(v -> {
+            dialog.dismiss();
+            showAccountChooser();
+        });
+        card.addView(exitBtn, matchWrapMargin(12));
+
+        dialog.show();
+
+        executor.execute(() -> {
+            Resp r = api(acc, "GET", "/api/my/loginUserInfo", null);
+            mainHandler.post(() -> {
+                if (!dialog.isShowing()) return;
+                if (!r.ok() || !(r.data instanceof JSONObject)) {
+                    roleView.setText(L("账号信息读取失败，不影响收发邮件。",
+                            "Could not load account info."));
+                    return;
+                }
+                JSONObject info = (JSONObject) r.data;
+                JSONObject role = info.optJSONObject("role");
+                String roleName = role == null ? "" : optStr(role, "name");
+                boolean admin = info.optInt("type", -1) == 0
+                        || "admin".equalsIgnoreCase(roleName);
+                roleView.setText(admin ? L("管理员", "Admin")
+                        : (roleName.isEmpty() ? L("普通用户", "User") : roleName));
+                long sendCount = role == null ? 0 : role.optLong("sendCount", 0);
+                String sendType = role == null ? "" : optStr(role, "sendType");
+                long accountCount = role == null ? 0 : role.optLong("accountCount", 0);
+                String sendText = sendCount <= 0
+                        ? L("邮件发送：无限制", "Sending: unlimited")
+                        : L("邮件发送：最多 " + sendCount
+                                + ("day".equals(sendType) ? " 封/天" : " 封"),
+                                "Sending: up to " + sendCount
+                                + ("day".equals(sendType) ? "/day" : ""));
+                String addText = accountCount <= 0
+                        ? L("邮箱添加：无限制", "Mailboxes: unlimited")
+                        : L("邮箱添加：" + accountCount + " 个",
+                                "Mailboxes: " + accountCount);
+                limitView.setText(sendText + "\n" + addText);
+            });
+        });
+    }
+
+    // ------------------------------------------------------------------ settings
+
+    private TextView settingsSection(String title) {
+        TextView t = text(title, 20, true, C_TEXT);
+        t.setPadding(0, dp(18), 0, dp(6));
+        return t;
+    }
+
+    private LinearLayout settingsRow(String label, View right) {
+        LinearLayout r = row();
+        r.setPadding(0, dp(6), 0, dp(6));
+        TextView l = text(label, 17, true, C_TEXT);
+        r.addView(l, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        r.addView(right);
+        return r;
+    }
+
+    private void showSettings() {
+        applyTheme();
+        screen = "settings";
+        Account acc = currentAccount();
+        if (acc == null) { showAccountChooser(); return; }
+        LinearLayout root = column();
+        root.addView(topBar(L("个人设置", "Settings"), () -> setDrawerOpen(true), false));
+        root.addView(dividerLine());
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = column();
+        body.setPadding(dp(18), dp(6), dp(18), dp(24));
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        body.addView(settingsSection(L("账户与密码", "Account & password")));
+        TextView emailVal = text(acc.email, 16, false, C_TEXT);
+        emailVal.setSingleLine(true);
+        emailVal.setEllipsize(TextUtils.TruncateAt.END);
+        body.addView(settingsRow(L("邮箱", "Email"), emailVal));
+        Button pwdBtn = bigButton(L("修改密码", "Change password"), true);
+        pwdBtn.setOnClickListener(v -> showChangePasswordDialog());
+        body.addView(settingsRow(L("密码", "Password"), pwdBtn));
+
+        body.addView(settingsSection(L("语言环境", "Language")));
+        LinearLayout langRow = row();
+        Button zhBtn = bigButton("中文", !englishUi);
+        zhBtn.setOnClickListener(v -> setUiLanguage(false));
+        langRow.addView(zhBtn, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button enBtn = bigButton("English", englishUi);
+        LinearLayout.LayoutParams enP = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        enP.leftMargin = dp(10);
+        enBtn.setOnClickListener(v -> setUiLanguage(true));
+        langRow.addView(enBtn, enP);
+        body.addView(settingsRow(L("首选语言", "Preferred language"), langRow));
+
+        body.addView(settingsSection(L("主题样式", "Theme")));
+        LinearLayout themeRow = row();
+        themeRow.addView(themeCard(L("浅色", "Light"), false),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams darkP = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        darkP.leftMargin = dp(12);
+        themeRow.addView(themeCard(L("深色", "Dark"), true), darkP);
+        body.addView(themeRow);
+
+        body.addView(settingsSection(L("系统公告", "Announcement")));
+        Button noticeBtn = bigButton(L("查看", "View"), false);
+        noticeBtn.setOnClickListener(v -> showNoticeDialog());
+        body.addView(settingsRow(L("公告信息", "Announcement"), noticeBtn));
+
+        body.addView(settingsSection(L("删除账户", "Delete account")));
+        body.addView(text(L("删除后这个邮箱账号就不能再登录了，邮件也找不回来。想清楚再删。",
+                "Deleting removes this mailbox account and its mail. Think twice."),
+                15, false, C_SECONDARY));
+        Button delBtn = bigButton(L("删除这个账户", "Delete this account"), false);
+        delBtn.setTextColor(Color.WHITE);
+        delBtn.setBackground(roundedBg(C_DANGER, 10));
+        delBtn.setOnClickListener(v -> showDeleteAccountDialog());
+        body.addView(delBtn, matchWrapMargin(10));
+
+        wrapWithDrawer(root);
+        setContentView(drawerRoot);
+    }
+
+    private LinearLayout themeCard(String label, boolean dark) {
+        LinearLayout card = column();
+        card.setPadding(dp(12), dp(12), dp(12), dp(12));
+        GradientDrawable bg = roundedBg(C_BG, 12);
+        bg.setStroke(dp(darkTheme == dark ? 2 : 1),
+                darkTheme == dark ? C_PRIMARY : C_BORDER);
+        card.setBackground(bg);
+        View preview = new View(this);
+        preview.setBackground(roundedBg(
+                dark ? Color.parseColor("#23232E") : Color.parseColor("#EEF3F8"), 8));
+        card.addView(preview, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+        TextView l = text((darkTheme == dark ? "◉ " : "○ ") + label, 17, true, C_TEXT);
+        l.setPadding(0, dp(10), 0, 0);
+        card.addView(l);
+        card.setOnClickListener(v -> {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean("ui_dark", dark).apply();
+            showSettings();
+        });
+        return card;
+    }
+
+    private void setUiLanguage(boolean english) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean("ui_english", english).apply();
+        showSettings();
+    }
+
+    /** Password field with show-password checkbox, for dialogs. */
+    private EditText dialogPasswordField(LinearLayout parent, String hint) {
+        EditText e = bigEdit(hint, InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        e.setSingleLine(true);
+        applyPasswordVisibility(e, false);
+        parent.addView(e, matchWrapMargin(8));
+        return e;
+    }
+
+    private void addShowPasswordCheck(LinearLayout parent, EditText... fields) {
+        CheckBox cb = new CheckBox(this);
+        cb.setText(L("显示密码", "Show password"));
+        cb.setTextSize(16);
+        cb.setMinHeight(dp(46));
+        cb.setTextColor(C_TEXT);
+        cb.setOnCheckedChangeListener((v, checked) -> {
+            for (EditText f : fields) applyPasswordVisibility(f, checked);
+        });
+        parent.addView(cb, matchWrapMargin(2));
+    }
+
+    private void showChangePasswordDialog() {
+        Account acc = currentAccount();
+        if (acc == null) return;
+        LinearLayout form = column();
+        form.setPadding(dp(20), dp(8), dp(20), dp(4));
+        form.addView(text(L("先输入现在的密码，再输入新密码（至少 6 位）。",
+                "Enter current password, then a new one (at least 6 characters)."),
+                15, false, C_SECONDARY));
+        EditText oldEdit = dialogPasswordField(form, L("现在的密码", "Current password"));
+        EditText newEdit = dialogPasswordField(form, L("新密码", "New password"));
+        EditText confirmEdit = dialogPasswordField(form, L("再输入一次新密码", "Repeat new password"));
+        addShowPasswordCheck(form, oldEdit, newEdit, confirmEdit);
+        TextView status = text("", 15, true, C_DANGER);
+        form.addView(status, matchWrapMargin(6));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(L("修改密码", "Change password"))
+                .setView(form)
+                .setPositiveButton(L("保存", "Save"), null)
+                .setNegativeButton(L("取消", "Cancel"), null)
+                .create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    String oldPw = oldEdit.getText().toString();
+                    String newPw = newEdit.getText().toString();
+                    String saved = decryptSecret(acc.encPassword);
+                    if (saved.isEmpty()) {
+                        status.setText(L("手机里没有保存现在的密码，请先退出重新登录一次再改。",
+                                "Current password is not saved; log in again first."));
+                        return;
+                    }
+                    if (!saved.equals(oldPw)) {
+                        status.setText(L("现在的密码不对，请检查。", "Current password is wrong."));
+                        return;
+                    }
+                    if (newPw.length() < 6) {
+                        status.setText(L("新密码至少要 6 位。", "New password needs 6+ characters."));
+                        return;
+                    }
+                    if (!newPw.equals(confirmEdit.getText().toString())) {
+                        status.setText(L("两次输入的新密码不一样。", "New passwords do not match."));
+                        return;
+                    }
+                    status.setTextColor(C_SECONDARY);
+                    status.setText(L("正在修改…", "Changing…"));
+                    executor.execute(() -> {
+                        Resp r;
+                        try {
+                            JSONObject body = new JSONObject();
+                            body.put("password", newPw);
+                            r = api(acc, "PUT", "/api/my/resetPassword", body);
+                        } catch (Exception e) {
+                            r = new Resp(); r.networkError = true;
+                        }
+                        final Resp fr = r;
+                        mainHandler.post(() -> {
+                            if (fr.ok()) {
+                                acc.encPassword = encryptSecret(newPw);
+                                saveAccounts();
+                                dialog.dismiss();
+                                toast(L("密码已修改，下次登录用新密码。",
+                                        "Password changed."));
+                            } else {
+                                status.setTextColor(C_DANGER);
+                                status.setText(plainError(fr,
+                                        L("修改密码失败，请再试。", "Change password failed.")));
+                            }
+                        });
+                    });
+                }));
+        dialog.show();
+    }
+
+    private void showNoticeDialog() {
+        Account acc = currentAccount();
+        if (acc == null) return;
+        toast(L("正在读取公告…", "Loading announcement…"));
+        executor.execute(() -> {
+            Resp r = api(acc, "GET", "/api/setting/websiteConfig", null);
+            mainHandler.post(() -> {
+                String title = "";
+                String content = "";
+                if (r.ok() && r.data instanceof JSONObject) {
+                    JSONObject o = (JSONObject) r.data;
+                    title = optStr(o, "noticeTitle");
+                    content = optStr(o, "noticeContent");
+                    if (content.isEmpty()) content = optStr(o, "notice");
+                }
+                if (!r.ok()) {
+                    toast(plainError(r, L("公告读取失败，请检查网络后再试。",
+                            "Could not load announcement.")));
+                    return;
+                }
+                if (title.isEmpty() && content.trim().isEmpty()) {
+                    new AlertDialog.Builder(this)
+                            .setTitle(L("系统公告", "Announcement"))
+                            .setMessage(L("现在没有公告。", "No announcement right now."))
+                            .setPositiveButton(L("知道了", "OK"), null)
+                            .show();
+                    return;
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle(title.isEmpty() ? L("系统公告", "Announcement") : title)
+                        .setMessage(stripHtml(content))
+                        .setPositiveButton(L("知道了", "OK"), null)
+                        .show();
+            });
+        });
+    }
+
+    private void showDeleteAccountDialog() {
+        Account acc = currentAccount();
+        if (acc == null) return;
+        LinearLayout form = column();
+        form.setPadding(dp(20), dp(8), dp(20), dp(4));
+        form.addView(text(L("删除账户 " + acc.email + " 后就不能再登录了，邮件也找不回来。\n\n"
+                        + "确认要删，请输入这个邮箱的密码：",
+                        "Deleting " + acc.email + " cannot be undone.\n\nEnter its password to confirm:"),
+                16, false, C_TEXT));
+        EditText pwEdit = dialogPasswordField(form, L("输入密码确认", "Enter password"));
+        addShowPasswordCheck(form, pwEdit);
+        TextView status = text("", 15, true, C_DANGER);
+        form.addView(status, matchWrapMargin(6));
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(L("删除账户", "Delete account"))
+                .setView(form)
+                .setPositiveButton(L("确认删除", "Delete"), null)
+                .setNegativeButton(L("取消", "Cancel"), null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            Button ok = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            ok.setTextColor(C_DANGER);
+            ok.setOnClickListener(v -> {
+                String saved = decryptSecret(acc.encPassword);
+                if (saved.isEmpty()) {
+                    status.setText(L("手机里没有保存密码，请先退出重新登录一次再删。",
+                            "Password is not saved; log in again first."));
+                    return;
+                }
+                if (!saved.equals(pwEdit.getText().toString())) {
+                    status.setText(L("密码不对，没有删除。", "Wrong password; not deleted."));
+                    return;
+                }
+                confirm(L("最后确认", "Final confirmation"),
+                        L("真的删除 " + acc.email + "？删了就找不回来了。",
+                                "Really delete " + acc.email + "?"),
+                        L("真的删除", "Delete"), () -> {
+                            status.setTextColor(C_SECONDARY);
+                            status.setText(L("正在删除…", "Deleting…"));
+                            executor.execute(() -> {
+                                Resp r = api(acc, "DELETE", "/api/my/delete", null);
+                                mainHandler.post(() -> {
+                                    if (r.ok()) {
+                                        dialog.dismiss();
+                                        accounts.remove(acc);
+                                        sessionTokens.remove(accountKey(acc));
+                                        selectedIds.clear();
+                                        currentIndex = accounts.isEmpty() ? -1 : 0;
+                                        saveAccounts();
+                                        toast(L("账户已删除", "Account deleted"));
+                                        showAccountChooser();
+                                    } else {
+                                        status.setTextColor(C_DANGER);
+                                        status.setText(plainError(r,
+                                                L("删除失败，账户还在，请再试。",
+                                                        "Delete failed; account kept.")));
+                                    }
+                                });
+                            });
+                        });
+            });
+        });
+        dialog.show();
+    }
+
     // ------------------------------------------------------------------ auto update (GitHub Releases)
 
     private void checkForUpdate(boolean manual) {
@@ -1186,13 +1712,597 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ list screen
 
+
     private String folderName() {
-        if (folder == FOLDER_SENT) return "已发送";
-        if (folder == FOLDER_TRASH) return "回收站";
-        return "收件箱";
+        if (folder == FOLDER_SENT) return L("已发送", "Sent");
+        if (folder == FOLDER_TRASH) return L("回收站", "Trash");
+        if (folder == FOLDER_DRAFT) return L("草稿箱", "Drafts");
+        if (folder == FOLDER_STAR) return L("星标邮件", "Starred");
+        if (folder == FOLDER_CUSTOM) return customFolderName.isEmpty()
+                ? L("文件夹", "Folder") : customFolderName;
+        return L("收件箱", "Inbox");
+    }
+
+    private String avatarLetter(Account acc) {
+        String src = acc == null ? "" : (!acc.name.isEmpty() ? acc.name : acc.email);
+        if (src.isEmpty()) return "?";
+        return src.substring(0, 1).toUpperCase(Locale.ROOT);
+    }
+
+    /** Icon button for the web-style top bar: big glyph, clear tap target. */
+    private Button iconButton(String glyph, int color) {
+        Button b = new Button(this);
+        b.setText(glyph);
+        b.setTextSize(20);
+        b.setAllCaps(false);
+        b.setSingleLine(true);
+        b.setTextColor(color);
+        b.setBackgroundColor(Color.TRANSPARENT);
+        b.setMinWidth(dp(46));
+        b.setMinHeight(dp(48));
+        b.setPadding(dp(4), dp(4), dp(4), dp(4));
+        return b;
+    }
+
+    /** Avatar box like the web UI: rounded square with the first letter + caret. */
+    private LinearLayout avatarBox(Account acc, boolean dark) {
+        LinearLayout box = row();
+        TextView av = text(avatarLetter(acc), 17, true, dark ? Color.WHITE : C_TEXT);
+        av.setGravity(Gravity.CENTER);
+        GradientDrawable d = roundedBg(dark ? Color.parseColor("#33333F") : C_BG, 8);
+        d.setStroke(dp(1), dark ? Color.parseColor("#555566") : C_BORDER);
+        av.setBackground(d);
+        av.setMinWidth(dp(42));
+        av.setMinHeight(dp(42));
+        box.addView(av);
+        TextView caret = text("▾", 14, true, dark ? Color.WHITE : C_SECONDARY);
+        caret.setPadding(dp(2), 0, dp(2), 0);
+        box.addView(caret);
+        box.setPadding(dp(4), dp(3), dp(2), dp(3));
+        box.setOnClickListener(v -> showAvatarCard());
+        return box;
+    }
+
+    /**
+     * Web-style top bar: menu + title + refresh + compose + search + avatar.
+     * onMenu opens the sidebar drawer of the current screen.
+     */
+    private LinearLayout topBar(String title, Runnable onMenu, boolean withSearch) {
+        LinearLayout bar = row();
+        bar.setBackgroundColor(C_BG);
+        bar.setPadding(dp(6), dp(6), dp(8), dp(6));
+        Button menuBtn = iconButton("☰", C_TEXT);
+        menuBtn.setContentDescription(L("菜单", "Menu"));
+        menuBtn.setOnClickListener(v -> { if (onMenu != null) onMenu.run(); });
+        bar.addView(menuBtn);
+        LinearLayout titleCol = column();
+        titleCol.setBackgroundColor(Color.TRANSPARENT);
+        Account cur = currentAccount();
+        TextView mailName = text(cur == null ? title : cur.email, 17, true, C_TEXT);
+        mailName.setSingleLine(true);
+        mailName.setEllipsize(TextUtils.TruncateAt.END);
+        titleCol.addView(mailName);
+        if (cur != null) {
+            TextView sub = text(title, 13, false, C_SECONDARY);
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            titleCol.addView(sub);
+        }
+        bar.addView(titleCol, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if ("list".equals(screen)) {
+            Button refreshBtn = iconButton("⟳", C_TEXT);
+            refreshBtn.setContentDescription(L("刷新", "Refresh"));
+            refreshBtn.setOnClickListener(v -> loadList(false));
+            bar.addView(refreshBtn);
+        }
+        Button composeBtn = iconButton("✎", C_TEXT);
+        composeBtn.setContentDescription(L("写信", "Compose"));
+        composeBtn.setOnClickListener(v -> {
+            clearComposePrefill();
+            composeReturnToDetail = false;
+            showCompose(null);
+        });
+        bar.addView(composeBtn);
+        if (withSearch) {
+            Button searchBtn = iconButton("🔍", C_TEXT);
+            searchBtn.setTextSize(17);
+            searchBtn.setContentDescription(L("搜索", "Search"));
+            searchBtn.setOnClickListener(v -> {
+                searchBarVisible = !searchBarVisible;
+                if (!searchBarVisible && !searchText.isEmpty()) {
+                    searchText = "";
+                    selectedIds.clear();
+                    showList(true);
+                } else {
+                    showList(false);
+                }
+            });
+            bar.addView(searchBtn);
+        }
+        Account acc = currentAccount();
+        if (acc != null) bar.addView(avatarBox(acc, false));
+        return bar;
+    }
+
+    private View dividerLine() {
+        View v = new View(this);
+        v.setBackgroundColor(C_BORDER);
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        return v;
+    }
+
+    /**
+     * Wrap a screen in the web-style dark sidebar drawer. Returns the drawer
+     * panel; callers add their content into the returned holder via
+     * drawerContent(). The drawer starts hidden; menu button shows it.
+     */
+    private android.widget.FrameLayout drawerRoot;
+    private LinearLayout drawerPanel;
+    private View drawerScrim;
+
+    private LinearLayout wrapWithDrawer(LinearLayout content) {
+        drawerRoot = new android.widget.FrameLayout(this);
+        drawerRoot.setBackgroundColor(C_BG);
+        drawerRoot.addView(content, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        drawerScrim = new View(this);
+        drawerScrim.setBackgroundColor(Color.parseColor("#88000000"));
+        drawerScrim.setVisibility(View.GONE);
+        drawerScrim.setOnClickListener(v -> setDrawerOpen(false));
+        drawerRoot.addView(drawerScrim, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        drawerPanel = buildDrawer();
+        int w = Math.min(dp(320),
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.82f));
+        android.widget.FrameLayout.LayoutParams dpParams =
+                new android.widget.FrameLayout.LayoutParams(w,
+                        ViewGroup.LayoutParams.MATCH_PARENT);
+        dpParams.gravity = Gravity.START;
+        drawerPanel.setVisibility(View.GONE);
+        drawerRoot.addView(drawerPanel, dpParams);
+        return content;
+    }
+
+    private void setDrawerOpen(boolean open) {
+        if (drawerPanel == null) return;
+        if (open) {
+            // Rebuild so folder list / highlight are current.
+            LinearLayout fresh = buildDrawer();
+            int idx = drawerRoot.indexOfChild(drawerPanel);
+            android.widget.FrameLayout.LayoutParams lp =
+                    (android.widget.FrameLayout.LayoutParams) drawerPanel.getLayoutParams();
+            drawerRoot.removeView(drawerPanel);
+            drawerPanel = fresh;
+            drawerRoot.addView(drawerPanel, idx, lp);
+            refreshFolderCache();
+        }
+        drawerPanel.setVisibility(open ? View.VISIBLE : View.GONE);
+        if (drawerScrim != null) drawerScrim.setVisibility(open ? View.VISIBLE : View.GONE);
+    }
+
+    private TextView drawerItem(String icon, String label, boolean active,
+                                boolean dim, Runnable onClick) {
+        TextView t = text(icon + "   " + label, 17, active,
+                dim ? Color.parseColor("#9A9AA8") : Color.WHITE);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setMinHeight(dp(52));
+        t.setPadding(dp(16), dp(6), dp(12), dp(6));
+        if (active) t.setBackground(roundedBg(Color.parseColor("#2A2A35"), 10));
+        t.setOnClickListener(v -> { setDrawerOpen(false); onClick.run(); });
+        return t;
+    }
+
+    private void goFolder(int f) {
+        folder = f;
+        searchText = "";
+        selectedIds.clear();
+        showList(true);
+    }
+
+    private LinearLayout buildDrawer() {
+        LinearLayout panel = column();
+        panel.setBackgroundColor(Color.parseColor("#17171F"));
+        panel.setPadding(dp(12), dp(18), dp(12), dp(16));
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout inner = column();
+        inner.setBackgroundColor(Color.parseColor("#17171F"));
+        scroll.addView(inner);
+        panel.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout head = row();
+        head.setPadding(dp(6), dp(2), dp(6), dp(14));
+        TextView logo = text("✉", 24, true, Color.parseColor("#29B6F6"));
+        head.addView(logo);
+        TextView brand = text("  Cloud Mail", 22, true, Color.WHITE);
+        head.addView(brand);
+        inner.addView(head);
+        Account curAcc = currentAccount();
+        if (curAcc != null) {
+            TextView who = text(curAcc.email, 15, true, Color.parseColor("#C9C9D4"));
+            who.setSingleLine(true);
+            who.setEllipsize(TextUtils.TruncateAt.END);
+            who.setPadding(dp(6), 0, dp(6), dp(12));
+            inner.addView(who);
+        }
+
+        boolean inList = "list".equals(screen);
+        inner.addView(drawerItem("📥", L("收件箱", "Inbox"),
+                inList && folder == FOLDER_INBOX, false, () -> goFolder(FOLDER_INBOX)));
+        inner.addView(drawerItem("➤", L("已发送", "Sent"),
+                inList && folder == FOLDER_SENT, false, () -> goFolder(FOLDER_SENT)));
+        inner.addView(drawerItem("📄", L("草稿箱", "Drafts"),
+                inList && folder == FOLDER_DRAFT, false, () -> goFolder(FOLDER_DRAFT)));
+        inner.addView(drawerItem("☆", L("星标邮件", "Starred"),
+                inList && folder == FOLDER_STAR, false, () -> goFolder(FOLDER_STAR)));
+
+        // 收起/展开 toggles the group below, like the web sidebar.
+        TextView toggle = text((drawerMoreExpanded ? "▾   " : "▸   ")
+                + (drawerMoreExpanded ? L("收起", "Collapse") : L("展开", "Expand")),
+                16, false, Color.parseColor("#9A9AA8"));
+        toggle.setGravity(Gravity.CENTER_VERTICAL);
+        toggle.setMinHeight(dp(48));
+        toggle.setPadding(dp(16), dp(4), dp(12), dp(4));
+        toggle.setOnClickListener(v -> {
+            drawerMoreExpanded = !drawerMoreExpanded;
+            setDrawerOpen(true);
+        });
+        inner.addView(toggle);
+
+        if (drawerMoreExpanded) {
+            inner.addView(drawerItem("🗑", L("回收站", "Trash"),
+                    inList && folder == FOLDER_TRASH, false, () -> goFolder(FOLDER_TRASH)));
+            inner.addView(drawerItem("⚙", L("个人设置", "Settings"),
+                    "settings".equals(screen), false, this::showSettings));
+
+            TextView folderHead = text((drawerFoldersExpanded ? "▾   " : "▸   ")
+                    + "📁  " + L("文件夹", "Folders"),
+                    17, false, Color.parseColor("#C9C9D4"));
+            folderHead.setGravity(Gravity.CENTER_VERTICAL);
+            folderHead.setMinHeight(dp(52));
+            folderHead.setPadding(dp(16), dp(6), dp(12), dp(6));
+            folderHead.setOnClickListener(v -> {
+                drawerFoldersExpanded = !drawerFoldersExpanded;
+                setDrawerOpen(true);
+            });
+            inner.addView(folderHead);
+            if (drawerFoldersExpanded) {
+                if (folderCache.isEmpty()) {
+                    TextView none = text("      " + L("还没有文件夹", "No folders yet"),
+                            15, false, Color.parseColor("#9A9AA8"));
+                    none.setPadding(dp(16), dp(6), dp(12), dp(6));
+                    inner.addView(none);
+                }
+                for (JSONObject fo : folderCache) {
+                    final long fid = fo.optLong("folderId", 0);
+                    final String fname = optStr(fo, "name");
+                    TextView item = drawerItem("   📁", fname,
+                            inList && folder == FOLDER_CUSTOM && customFolderId == fid,
+                            false, () -> {
+                                customFolderId = fid;
+                                customFolderName = fname;
+                                goFolder(FOLDER_CUSTOM);
+                            });
+                    item.setOnLongClickListener(v -> {
+                        showFolderManageDialog(fid, fname);
+                        return true;
+                    });
+                    inner.addView(item);
+                }
+                inner.addView(drawerItem("   ＋", L("新建文件夹", "New folder"),
+                        false, true, this::showCreateFolderDialog));
+            }
+        }
+        return panel;
+    }
+
+    private void refreshFolderCache() {
+        Account acc = currentAccount();
+        if (acc == null) return;
+        executor.execute(() -> {
+            Resp r = api(acc, "GET", "/api/folder/list", null);
+            if (!r.ok()) return;
+            List<JSONObject> list = new ArrayList<>();
+            if (r.data instanceof JSONArray) {
+                JSONArray arr = (JSONArray) r.data;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o != null) list.add(o);
+                }
+            }
+            mainHandler.post(() -> {
+                folderCache.clear();
+                folderCache.addAll(list);
+                if (drawerPanel != null && drawerPanel.getVisibility() == View.VISIBLE
+                        && drawerFoldersExpanded) {
+                    setDrawerOpen(true);
+                }
+            });
+        });
+    }
+
+    private void showCreateFolderDialog() {
+        Account acc = currentAccount();
+        if (acc == null) return;
+        EditText nameEdit = bigEdit(L("文件夹名字", "Folder name"), InputType.TYPE_CLASS_TEXT);
+        nameEdit.setSingleLine(true);
+        nameEdit.setPadding(dp(16), dp(10), dp(16), dp(10));
+        new AlertDialog.Builder(this)
+                .setTitle(L("新建文件夹", "New folder"))
+                .setView(nameEdit)
+                .setPositiveButton(L("创建", "Create"), (d, w) -> {
+                    String name = nameEdit.getText().toString().trim();
+                    if (name.isEmpty()) { toast(L("请先写文件夹名字", "Enter a folder name")); return; }
+                    executor.execute(() -> {
+                        Resp r;
+                        try {
+                            JSONObject body = new JSONObject();
+                            body.put("name", name);
+                            r = api(acc, "POST", "/api/folder/add", body);
+                        } catch (Exception e) {
+                            r = new Resp(); r.networkError = true;
+                        }
+                        final Resp fr = r;
+                        mainHandler.post(() -> {
+                            if (fr.ok()) {
+                                toast(L("文件夹已创建：", "Folder created: ") + name);
+                                refreshFolderCache();
+                            } else {
+                                toast(plainError(fr, L("创建文件夹失败，可能重名或数量到上限了。",
+                                        "Could not create folder (duplicate name or limit reached).")));
+                            }
+                        });
+                    });
+                })
+                .setNegativeButton(L("取消", "Cancel"), null)
+                .show();
+    }
+
+    private void showFolderManageDialog(long folderId, String name) {
+        Account acc = currentAccount();
+        if (acc == null) return;
+        String[] items = {L("改名字", "Rename"), L("删除文件夹", "Delete folder")};
+        new AlertDialog.Builder(this)
+                .setTitle(name)
+                .setItems(items, (d, which) -> {
+                    if (which == 0) {
+                        EditText nameEdit = bigEdit(L("新名字", "New name"),
+                                InputType.TYPE_CLASS_TEXT);
+                        nameEdit.setSingleLine(true);
+                        nameEdit.setText(name);
+                        nameEdit.setPadding(dp(16), dp(10), dp(16), dp(10));
+                        new AlertDialog.Builder(this)
+                                .setTitle(L("改名字", "Rename"))
+                                .setView(nameEdit)
+                                .setPositiveButton(L("保存", "Save"), (d2, w2) -> {
+                                    String nn = nameEdit.getText().toString().trim();
+                                    if (nn.isEmpty()) return;
+                                    executor.execute(() -> {
+                                        Resp r;
+                                        try {
+                                            JSONObject body = new JSONObject();
+                                            body.put("name", nn);
+                                            body.put("folderId", folderId);
+                                            r = api(acc, "PUT", "/api/folder/update", body);
+                                        } catch (Exception e) {
+                                            r = new Resp(); r.networkError = true;
+                                        }
+                                        final Resp fr = r;
+                                        mainHandler.post(() -> {
+                                            if (fr.ok()) {
+                                                if (customFolderId == folderId) customFolderName = nn;
+                                                toast(L("已改名", "Renamed"));
+                                                refreshFolderCache();
+                                                if ("list".equals(screen)) showList(false);
+                                            } else {
+                                                toast(plainError(fr, L("改名失败，可能重名了。",
+                                                        "Rename failed (duplicate name?).")));
+                                            }
+                                        });
+                                    });
+                                })
+                                .setNegativeButton(L("取消", "Cancel"), null)
+                                .show();
+                    } else {
+                        confirm(L("删除文件夹", "Delete folder"),
+                                L("删除文件夹「" + name + "」？里面的邮件不会被删除，会回到原来的收件箱/已发送。",
+                                        "Delete folder \"" + name + "\"? Its mail is kept."),
+                                L("删除", "Delete"), () -> {
+                                    executor.execute(() -> {
+                                        Resp r = api(acc, "DELETE",
+                                                "/api/folder/delete?folderId=" + folderId, null);
+                                        mainHandler.post(() -> {
+                                            if (r.ok()) {
+                                                toast(L("文件夹已删除", "Folder deleted"));
+                                                refreshFolderCache();
+                                                if (folder == FOLDER_CUSTOM
+                                                        && customFolderId == folderId) {
+                                                    goFolder(FOLDER_INBOX);
+                                                }
+                                            } else {
+                                                toast(plainError(r, L("删除文件夹失败，请再试。",
+                                                        "Delete folder failed.")));
+                                            }
+                                        });
+                                    });
+                                });
+                    }
+                })
+                .show();
+    }
+
+    /** Move mails to a folder (folderId 0 = move out). ids may be batch selection. */
+    private void showMoveToFolderDialog(List<Long> ids, Runnable afterDone) {
+        Account acc = currentAccount();
+        if (acc == null || ids.isEmpty()) return;
+        toast(L("正在加载文件夹…", "Loading folders…"));
+        executor.execute(() -> {
+            Resp r = api(acc, "GET", "/api/folder/list", null);
+            List<JSONObject> list = new ArrayList<>();
+            if (r.ok() && r.data instanceof JSONArray) {
+                JSONArray arr = (JSONArray) r.data;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o != null) list.add(o);
+                }
+            }
+            final Resp fr = r;
+            mainHandler.post(() -> {
+                if (!fr.ok()) {
+                    toast(plainError(fr, L("文件夹加载失败，请检查网络后再试。",
+                            "Could not load folders.")));
+                    return;
+                }
+                folderCache.clear();
+                folderCache.addAll(list);
+                List<String> labels = new ArrayList<>();
+                for (JSONObject fo : list) labels.add("📁 " + optStr(fo, "name"));
+                labels.add(L("移出文件夹（回原处）", "Remove from folder"));
+                labels.add("＋ " + L("新建文件夹", "New folder"));
+                new AlertDialog.Builder(this)
+                        .setTitle(L("移动到文件夹", "Move to folder"))
+                        .setItems(labels.toArray(new CharSequence[0]), (d, which) -> {
+                            if (which < list.size()) {
+                                long fid = list.get(which).optLong("folderId", 0);
+                                moveMails(ids, fid, optStr(list.get(which), "name"), afterDone);
+                            } else if (which == list.size()) {
+                                moveMails(ids, 0, "", afterDone);
+                            } else {
+                                showCreateFolderDialog();
+                            }
+                        })
+                        .show();
+            });
+        });
+    }
+
+    private void moveMails(List<Long> ids, long folderId, String folderLabel,
+                           Runnable afterDone) {
+        Account acc = currentAccount();
+        if (acc == null) return;
+        executor.execute(() -> {
+            Resp r;
+            try {
+                JSONObject body = new JSONObject();
+                body.put("folderId", folderId);
+                JSONArray arr = new JSONArray();
+                for (Long id : ids) arr.put(id.longValue());
+                body.put("emailIds", arr);
+                r = api(acc, "PUT", "/api/email/move", body);
+            } catch (Exception e) {
+                r = new Resp(); r.networkError = true;
+            }
+            final Resp fr = r;
+            mainHandler.post(() -> {
+                if (fr.ok()) {
+                    toast(folderId == 0
+                            ? L("已移出文件夹", "Removed from folder")
+                            : L("已移到「" + folderLabel + "」", "Moved to \"" + folderLabel + "\""));
+                    if (afterDone != null) afterDone.run();
+                } else {
+                    toast(plainError(fr, L("移动失败，邮件还在原处，请再试。",
+                            "Move failed.")));
+                }
+            });
+        });
+    }
+
+    private void toggleStar(JSONObject mail, Runnable afterDone) {
+        Account acc = currentAccount();
+        if (acc == null) return;
+        long emailId = mail.optLong("emailId", 0);
+        boolean starred = mail.optInt("isStar", 0) == 1;
+        executor.execute(() -> {
+            Resp r;
+            if (starred) {
+                r = api(acc, "DELETE", "/api/star/cancel?emailId=" + emailId, null);
+            } else {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("emailId", emailId);
+                    r = api(acc, "POST", "/api/star/add", body);
+                } catch (Exception e) {
+                    r = new Resp(); r.networkError = true;
+                }
+            }
+            final Resp fr = r;
+            mainHandler.post(() -> {
+                if (fr.ok()) {
+                    try { mail.put("isStar", starred ? 0 : 1); } catch (Exception ignored) {}
+                    for (JSONObject o : mailItems) {
+                        if (o.optLong("emailId", 0) == emailId) {
+                            try { o.put("isStar", starred ? 0 : 1); } catch (Exception ignored) {}
+                        }
+                    }
+                    toast(starred ? L("已取消星标", "Star removed")
+                            : L("已加星标", "Starred"));
+                    if (folder == FOLDER_STAR && starred) removeFromList(emailId);
+                    if (listAdapter != null) listAdapter.notifyDataSetChanged();
+                    updateListStatus();
+                    if (afterDone != null) afterDone.run();
+                } else {
+                    toast(plainError(fr, L("星标操作失败，请再试。", "Star failed.")));
+                }
+            });
+        });
+    }
+
+    // ------------------------------------------------------------------ local drafts
+
+    private String draftsKey(Account acc) {
+        return "drafts_" + accountKey(acc);
+    }
+
+    private JSONArray loadDrafts(Account acc) {
+        try {
+            return new JSONArray(getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getString(draftsKey(acc), "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    private void saveDrafts(Account acc, JSONArray arr) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString(draftsKey(acc), arr.toString()).apply();
+    }
+
+    private long saveDraft(Account acc, long draftId, String to, String subject,
+                           String content) {
+        JSONArray arr = loadDrafts(acc);
+        JSONArray out = new JSONArray();
+        long id = draftId > 0 ? draftId : System.currentTimeMillis();
+        try {
+            JSONObject d = new JSONObject();
+            d.put("draftId", id);
+            d.put("to", to);
+            d.put("subject", subject);
+            d.put("content", content);
+            d.put("time", System.currentTimeMillis());
+            out.put(d);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o != null && o.optLong("draftId", 0) != id) out.put(o);
+            }
+        } catch (Exception ignored) {}
+        saveDrafts(acc, out);
+        return id;
+    }
+
+    private void deleteDrafts(Account acc, Set<Long> ids) {
+        JSONArray arr = loadDrafts(acc);
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.optJSONObject(i);
+            if (o != null && !ids.contains(o.optLong("draftId", 0))) out.put(o);
+        }
+        saveDrafts(acc, out);
     }
 
     private void showList(boolean reload) {
+        applyTheme();
         screen = "list";
         Account acc = currentAccount();
         if (acc == null) {
@@ -1200,114 +2310,49 @@ public class MainActivity extends Activity {
             return;
         }
         LinearLayout root = column();
+        root.addView(topBar(folderName(), () -> setDrawerOpen(true), true));
+        root.addView(dividerLine());
 
-        // Top bar.
-        LinearLayout top = column();
-        top.setBackgroundColor(C_PRIMARY);
-        top.setPadding(dp(14), dp(10), dp(14), dp(8));
-        LinearLayout titleRow = row();
-        TextView title = text("Cloud Mail 邮箱", 21, true, Color.WHITE);
-        titleRow.addView(title, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button refreshBtn = new Button(this);
-        refreshBtn.setText("刷新");
-        refreshBtn.setTextSize(16);
-        refreshBtn.setSingleLine(true);
-        refreshBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        refreshBtn.setAllCaps(false);
-        refreshBtn.setTextColor(Color.WHITE);
-        refreshBtn.setBackground(roundedBg(C_PRIMARY_DARK, 10));
-        refreshBtn.setMinHeight(dp(44));
-        refreshBtn.setPadding(dp(14), dp(6), dp(14), dp(6));
-        refreshBtn.setOnClickListener(v -> loadList(false));
-        titleRow.addView(refreshBtn);
-        top.addView(titleRow);
-
-        String switchHint = "  ▾  点这里切换账号";
-        SpannableString accountLabel = new SpannableString(acc.email + switchHint);
-        accountLabel.setSpan(new StyleSpan(Typeface.NORMAL), acc.email.length(),
-                accountLabel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        accountLabel.setSpan(new RelativeSizeSpan(0.8f), acc.email.length(),
-                accountLabel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        accountButtonView = text("", 16, true, Color.WHITE);
-        accountButtonView.setText(accountLabel);
-        accountButtonView.setSingleLine(true);
-        accountButtonView.setEllipsize(TextUtils.TruncateAt.END);
-        accountButtonView.setPadding(0, dp(6), 0, dp(2));
-        accountButtonView.setMinHeight(dp(44));
-        accountButtonView.setGravity(Gravity.CENTER_VERTICAL);
-        accountButtonView.setOnClickListener(v -> showAccountMenu());
-        top.addView(accountButtonView);
-        root.addView(top);
-
-        // Folder tabs + compose.
-        LinearLayout tabs = row();
-        tabs.setPadding(dp(8), dp(8), dp(8), dp(4));
-        String[] names = {"收件箱", "已发送", "回收站"};
-        for (int i = 0; i < names.length; i++) {
-            final int f = i;
-            Button b = bigButton(names[i], folder == f);
-            b.setTextSize(16);
-            b.setPadding(dp(4), dp(7), dp(4), dp(7));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            p.rightMargin = dp(8);
-            b.setOnClickListener(v -> {
-                if (folder != f) {
-                    folder = f;
+        // Search row (toggled from the top bar, like the web UI).
+        if (searchBarVisible || !searchText.isEmpty()) {
+            LinearLayout searchRow = row();
+            searchRow.setPadding(dp(10), dp(6), dp(10), dp(4));
+            EditText searchEdit = bigEdit(L("搜邮件", "Search mail"), InputType.TYPE_CLASS_TEXT);
+            searchEdit.setSingleLine(true);
+            searchEdit.setText(searchText);
+            searchEdit.setTextSize(16);
+            searchEdit.setMinHeight(dp(48));
+            searchRow.addView(searchEdit, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Button searchBtn = bigButton(L("搜索", "Search"), false);
+            searchBtn.setTextSize(16);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sp.leftMargin = dp(8);
+            searchBtn.setOnClickListener(v -> {
+                searchText = searchEdit.getText().toString().trim();
+                selectedIds.clear();
+                loadList(false);
+            });
+            searchRow.addView(searchBtn, sp);
+            if (!searchText.isEmpty()) {
+                Button clearBtn = bigButton(L("清除", "Clear"), false);
+                clearBtn.setTextSize(16);
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cp.leftMargin = dp(8);
+                clearBtn.setOnClickListener(v -> {
+                    searchText = "";
                     selectedIds.clear();
                     showList(true);
-                }
-            });
-            tabs.addView(b, p);
+                });
+                searchRow.addView(clearBtn, cp);
+            }
+            root.addView(searchRow);
         }
-        Button composeBtn = bigButton("写信", true);
-        composeBtn.setTextSize(16);
-        composeBtn.setPadding(dp(4), dp(7), dp(4), dp(7));
-        composeBtn.setOnClickListener(v -> showCompose(null));
-        tabs.addView(composeBtn, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(tabs);
-
-        // Search row.
-        LinearLayout searchRow = row();
-        searchRow.setPadding(dp(10), dp(2), dp(10), dp(4));
-        EditText searchEdit = bigEdit("搜邮件",
-                InputType.TYPE_CLASS_TEXT);
-        searchEdit.setSingleLine(true);
-        searchEdit.setText(searchText);
-        searchEdit.setTextSize(16);
-        searchEdit.setMinHeight(dp(48));
-        searchRow.addView(searchEdit, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button searchBtn = bigButton("搜索", false);
-        searchBtn.setTextSize(16);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sp.leftMargin = dp(8);
-        searchBtn.setOnClickListener(v -> {
-            searchText = searchEdit.getText().toString().trim();
-            selectedIds.clear();
-            loadList(false);
-        });
-        searchRow.addView(searchBtn, sp);
-        if (!searchText.isEmpty()) {
-            Button clearBtn = bigButton("清除", false);
-            clearBtn.setTextSize(16);
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cp.leftMargin = dp(8);
-            clearBtn.setOnClickListener(v -> {
-                searchText = "";
-                selectedIds.clear();
-                showList(true);
-            });
-            searchRow.addView(clearBtn, cp);
-        }
-        root.addView(searchRow);
 
         folderTitleView = text(folderName(), 17, true, C_TEXT);
-        folderTitleView.setPadding(dp(14), dp(5), dp(14), dp(0));
+        folderTitleView.setPadding(dp(14), dp(6), dp(14), dp(0));
         root.addView(folderTitleView);
 
         statusView = text("", 14, false, C_SECONDARY);
@@ -1317,7 +2362,7 @@ public class MainActivity extends Activity {
 
         ListView listView = new ListView(this);
         listView.setDividerHeight(dp(1));
-        loadMoreButton = bigButton("加载更多", false);
+        loadMoreButton = bigButton(L("加载更多", "Load more"), false);
         loadMoreButton.setVisibility(View.GONE);
         loadMoreButton.setOnClickListener(v -> loadList(true));
         listView.addFooterView(loadMoreButton);
@@ -1331,15 +2376,33 @@ public class MainActivity extends Activity {
         };
         listView.setAdapter(listAdapter);
         listView.setOnItemClickListener((parent, view, pos, id) -> {
-            if (pos < mailItems.size()) openMail(mailItems.get(pos));
+            if (pos >= mailItems.size()) return;
+            JSONObject item = mailItems.get(pos);
+            if (folder == FOLDER_DRAFT) {
+                openDraft(item);
+            } else {
+                openMail(item);
+            }
         });
         root.addView(listView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        setContentView(root);
+        wrapWithDrawer(root);
+        setContentView(drawerRoot);
         updateSelectionBar();
         updateListStatus();
         if (reload) loadList(false);
+    }
+
+    private void openDraft(JSONObject item) {
+        composePrefillTo = optStr(item, "to");
+        composePrefillSubject = optStr(item, "subject");
+        composePrefillContent = optStr(item, "content");
+        composeDraftId = item.optLong("draftId", 0);
+        composeTitleOverride = L("草稿", "Draft");
+        composeIsForward = false;
+        composeReturnToDetail = false;
+        showCompose(null);
     }
 
     private Button selectionButton(String label, boolean primary, boolean danger) {
@@ -1356,7 +2419,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout buildSelectionBar() {
         selectionBar = column();
-        selectionBar.setBackgroundColor(Color.parseColor("#FFF3E0"));
+        selectionBar.setBackgroundColor(C_BAR_BG);
         selectionBar.setPadding(dp(10), dp(6), dp(10), dp(6));
 
         LinearLayout line1 = row();
@@ -1392,6 +2455,21 @@ public class MainActivity extends Activity {
         line2.addView(selectionDeleteButton, dp3);
         selectionBar.addView(line2);
 
+        LinearLayout line3 = row();
+        line3.setPadding(0, dp(6), 0, 0);
+        selectionMoveButton = selectionButton(L("移动到文件夹", "Move to folder"), false, false);
+        selectionMoveButton.setOnClickListener(v -> {
+            if (selectedIds.isEmpty()) return;
+            showMoveToFolderDialog(new ArrayList<>(selectedIds), () -> {
+                selectedIds.clear();
+                updateSelectionBar();
+                loadList(false);
+            });
+        });
+        line3.addView(selectionMoveButton, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        selectionBar.addView(line3);
+
         selectionBar.setVisibility(View.GONE);
         return selectionBar;
     }
@@ -1409,6 +2487,12 @@ public class MainActivity extends Activity {
         selectAllButton.setText(allShown ? "取消全选" : "全选");
         selectionRestoreButton.setVisibility(
                 folder == FOLDER_TRASH ? View.VISIBLE : View.GONE);
+        if (selectionMoveButton != null) {
+            selectionMoveButton.setVisibility(
+                    folder == FOLDER_TRASH || folder == FOLDER_DRAFT
+                            ? View.GONE : View.VISIBLE);
+            selectionMoveButton.setEnabled(!batchBusy);
+        }
         selectionDeleteButton.setText(
                 folder == FOLDER_TRASH ? "彻底删除所选" : "删除所选");
         boolean enabled = !batchBusy;
@@ -1443,6 +2527,20 @@ public class MainActivity extends Activity {
 
     private void confirmBatchDelete() {
         if (selectedIds.isEmpty() || batchBusy) return;
+        if (folder == FOLDER_DRAFT) {
+            final int count = selectedIds.size();
+            confirm(L("删除草稿", "Delete drafts"),
+                    L("删除选中的 " + count + " 封本机草稿？删了找不回来。",
+                            "Delete " + count + " local draft(s)?"),
+                    L("删除", "Delete"), () -> {
+                        Account acc = currentAccount();
+                        if (acc != null) deleteDrafts(acc, new HashSet<>(selectedIds));
+                        selectedIds.clear();
+                        toast(L("草稿已删除", "Drafts deleted"));
+                        loadList(false);
+                    });
+            return;
+        }
         final boolean permanent = folder == FOLDER_TRASH;
         final int count = selectedIds.size();
         if (permanent) {
@@ -1540,13 +2638,13 @@ public class MainActivity extends Activity {
     }
 
     private View mailRowView(JSONObject item) {
-        boolean unread = folder == FOLDER_INBOX && item.optInt("unread", 1) == 0;
+        boolean unread = (folder == FOLDER_INBOX || folder == FOLDER_STAR || folder == FOLDER_CUSTOM) && item.optInt("unread", 1) == 0;
         final long emailId = item.optLong("emailId", 0);
         final int normalBg = unread ? C_UNREAD_BG : C_BG;
         LinearLayout outer = row();
         outer.setPadding(dp(2), dp(8), dp(12), dp(8));
         outer.setBackgroundColor(selectedIds.contains(emailId)
-                ? Color.parseColor("#D6E8FF") : normalBg);
+                ? C_SELECT_BG : normalBg);
         outer.setMinimumHeight(dp(64));
 
         CheckBox check = new CheckBox(this);
@@ -1562,7 +2660,7 @@ public class MainActivity extends Activity {
             if (checked) selectedIds.add(emailId);
             else selectedIds.remove(emailId);
             outer.setBackgroundColor(checked
-                    ? Color.parseColor("#D6E8FF") : normalBg);
+                    ? C_SELECT_BG : normalBg);
             updateSelectionBar();
         });
         outer.addView(check, new LinearLayout.LayoutParams(dp(48),
@@ -1574,7 +2672,9 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         String who;
-        if (folder == FOLDER_SENT) {
+        if (folder == FOLDER_DRAFT) {
+            who = L("发给：", "To: ") + firstNonEmpty(optStr(item, "to"), L("（未填收件人）", "(no recipient)"));
+        } else if (folder == FOLDER_SENT) {
             who = "发给：" + firstNonEmpty(optStr(item, "toEmail"), "（未知）");
         } else {
             String name = optStr(item, "name");
@@ -1588,7 +2688,11 @@ public class MainActivity extends Activity {
         whoView.setEllipsize(TextUtils.TruncateAt.END);
         headRow.addView(whoView, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView dateView = text(formatListDate(optStr(item, "createTime")), 13, false, C_SECONDARY);
+        String dateText = folder == FOLDER_DRAFT
+                ? formatListDate(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",
+                        Locale.ROOT).format(new Date(item.optLong("time", 0))))
+                : formatListDate(optStr(item, "createTime"));
+        TextView dateView = text(dateText, 13, false, C_SECONDARY);
         headRow.addView(dateView);
         rowLayout.addView(headRow);
 
@@ -1604,12 +2708,24 @@ public class MainActivity extends Activity {
             rowLayout.addView(text("验证码：" + code, 18, true, C_PRIMARY_DARK), matchWrapMargin(2));
         }
 
-        String summary = optStr(item, "summary");
+        String summary = folder == FOLDER_DRAFT
+                ? optStr(item, "content") : optStr(item, "summary");
         if (!summary.isEmpty()) {
             TextView sumView = text(summary, 15, false, C_SECONDARY);
             sumView.setMaxLines(2);
             sumView.setEllipsize(TextUtils.TruncateAt.END);
             rowLayout.addView(sumView, matchWrapMargin(2));
+        }
+        if (folder != FOLDER_DRAFT) {
+            boolean starred = item.optInt("isStar", 0) == 1;
+            TextView starView = text(starred ? "★" : "☆", 24, starred,
+                    starred ? Color.parseColor("#F9A825") : C_SECONDARY);
+            starView.setGravity(Gravity.CENTER);
+            starView.setMinWidth(dp(48));
+            starView.setMinHeight(dp(52));
+            starView.setOnClickListener(v -> toggleStar(item, null));
+            outer.addView(starView, new LinearLayout.LayoutParams(dp(48),
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         return outer;
     }
@@ -1624,7 +2740,7 @@ public class MainActivity extends Activity {
             statusView.setText("正在加载…");
         } else if (mailItems.isEmpty()) {
             statusView.setText(searchText.isEmpty()
-                    ? folderName() + "里没有邮件。点右上角「刷新」再看看。"
+                    ? folderName() + L("里没有邮件。点上面 ⟳ 刷新再看看。", " is empty. Tap ⟳ to refresh.")
                     : "没搜到这样的邮件。换个词再试，或者点「清除」。");
         } else if (mailTotal >= 0 && searchText.isEmpty()) {
             statusView.setText("共 " + mailTotal + " 封，已显示 " + mailItems.size() + " 封");
@@ -1637,9 +2753,17 @@ public class MainActivity extends Activity {
     }
 
     private String listPath(Account acc, long cursorId, String cursorTime, String searchType) {
-        StringBuilder p = new StringBuilder("/api/email/list?");
+        StringBuilder p = new StringBuilder();
         try {
-            if (folder == FOLDER_TRASH) {
+            if (folder == FOLDER_STAR) {
+                p.append("/api/star/list?emailId=").append(cursorId);
+                p.append("&size=").append(PAGE_SIZE);
+            } else if (folder == FOLDER_CUSTOM) {
+                p.append("/api/email/list?folderId=").append(customFolderId);
+                p.append("&emailId=").append(cursorId);
+                p.append("&size=").append(PAGE_SIZE);
+            } else if (folder == FOLDER_TRASH) {
+                p.append("/api/email/list?");
                 p.append("folder=trash");
                 p.append("&emailId=").append(cursorId);
                 p.append("&size=").append(PAGE_SIZE);
@@ -1679,6 +2803,28 @@ public class MainActivity extends Activity {
         final long fCursorId = cursorId;
         final String fCursorTime = cursorTime;
         final boolean searching = !searchText.isEmpty();
+        if (folder == FOLDER_DRAFT) {
+            JSONArray arr = loadDrafts(acc);
+            mailItems.clear();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                if (searching) {
+                    String hay = (optStr(o, "to") + " " + optStr(o, "subject")
+                            + " " + optStr(o, "content")).toLowerCase(Locale.ROOT);
+                    if (!hay.contains(searchText.toLowerCase(Locale.ROOT))) continue;
+                }
+                try { o.put("emailId", o.optLong("draftId", 0)); } catch (Exception ignored) {}
+                mailItems.add(o);
+            }
+            mailTotal = mailItems.size();
+            hasMore = false;
+            loading = false;
+            if (listAdapter != null) listAdapter.notifyDataSetChanged();
+            updateSelectionBar();
+            updateListStatus();
+            return;
+        }
         executor.execute(() -> {
             Resp result;
             List<JSONObject> fetched = new ArrayList<>();
@@ -1721,7 +2867,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     if (statusView != null) {
-                        statusView.setText(plainError(fResult, "加载失败，请点「刷新」再试。"));
+                        statusView.setText(plainError(fResult, L("加载失败，请点 ⟳ 刷新再试。", "Load failed, tap ⟳ to retry.")));
                     }
                     if (loadMoreButton != null) loadMoreButton.setVisibility(View.GONE);
                     return;
@@ -1791,6 +2937,10 @@ public class MainActivity extends Activity {
                     return;
                 }
                 JSONObject mail = (JSONObject) r.data;
+                try {
+                    if (mail.optLong("emailId", 0) == 0) mail.put("emailId", emailId);
+                    if (!mail.has("isStar")) mail.put("isStar", item.optInt("isStar", 0));
+                } catch (Exception ignored) {}
                 // Mark read (server: unread 0 = unread, 1 = read).
                 if (mail.optInt("unread", 1) == 0 && mail.optInt("type", 0) == 0) {
                     try { mail.put("unread", 1); } catch (Exception ignored) {}
@@ -1812,23 +2962,90 @@ public class MainActivity extends Activity {
         });
     }
 
+    private LinearLayout toolButton(String icon, String label, int color,
+                                    View.OnClickListener listener) {
+        LinearLayout b = column();
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(10), dp(6), dp(10), dp(6));
+        b.setMinimumWidth(dp(64));
+        b.setBackground(roundedBg(C_LIGHT, 10));
+        TextView ic = text(icon, 22, true, color);
+        ic.setGravity(Gravity.CENTER);
+        b.addView(ic);
+        TextView lb = text(label, 14, true, color);
+        lb.setGravity(Gravity.CENTER);
+        lb.setSingleLine(true);
+        b.addView(lb);
+        b.setOnClickListener(listener);
+        return b;
+    }
+
     private void showDetail(JSONObject mail, boolean fresh) {
+        applyTheme();
         screen = "detail";
         detailMail = mail;
         Account acc = currentAccount();
         LinearLayout root = column();
+        root.addView(topBar(L("邮件详情", "Message"), () -> setDrawerOpen(true), false));
+        root.addView(dividerLine());
 
-        LinearLayout bar = row();
-        bar.setBackgroundColor(C_PRIMARY);
-        bar.setPadding(dp(8), dp(8), dp(8), dp(8));
-        Button backBtn = barButton("← 返回");
-        backBtn.setOnClickListener(v -> showList(false));
-        bar.addView(backBtn);
-        TextView barTitle = text(folderName(), 18, true, Color.WHITE);
-        barTitle.setGravity(Gravity.CENTER);
-        bar.addView(barTitle, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(bar);
+        // Web-style toolbar: icon + clear label, horizontally scrollable.
+        final Runnable[] translateAction = new Runnable[1];
+        HorizontalScrollView toolScroll = new HorizontalScrollView(this);
+        toolScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout tools = row();
+        tools.setPadding(dp(8), dp(8), dp(8), dp(8));
+        toolScroll.addView(tools);
+        root.addView(toolScroll);
+        root.addView(dividerLine());
+
+        java.util.function.BiConsumer<LinearLayout, Boolean> addTool = (b, first) -> {
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (!first) tp.leftMargin = dp(8);
+            tools.addView(b, tp);
+        };
+        addTool.accept(toolButton("←", L("返回", "Back"), C_TEXT,
+                v -> showList(false)), true);
+        if (folder == FOLDER_TRASH) {
+            addTool.accept(toolButton("↩", L("恢复", "Restore"), C_PRIMARY_DARK,
+                    v -> restoreMail(mail)), false);
+            addTool.accept(toolButton("🗑", L("彻底删除", "Delete"), C_DANGER,
+                    v -> confirm(L("彻底删除", "Delete forever"),
+                            L("彻底删除这封邮件？删了就找不回来了。", "Delete forever?"),
+                            L("彻底删除", "Delete"), () -> deleteMail(mail, true))), false);
+        } else {
+            addTool.accept(toolButton("🗑", L("删除", "Delete"), C_DANGER,
+                    v -> deleteMail(mail, false)), false);
+        }
+        boolean starred = mail.optInt("isStar", 0) == 1;
+        addTool.accept(toolButton(starred ? "★" : "☆",
+                starred ? L("已星标", "Starred") : L("星标", "Star"),
+                Color.parseColor("#F9A825"),
+                v -> toggleStar(mail, () -> showDetail(mail, false))), false);
+        addTool.accept(toolButton("↩", L("回复", "Reply"), C_PRIMARY_DARK,
+                v -> showCompose(mail)), false);
+        addTool.accept(toolButton("➤", L("转发", "Forward"), C_PRIMARY_DARK,
+                v -> startForward(mail)), false);
+        if (folder != FOLDER_TRASH) {
+            addTool.accept(toolButton("📁", L("文件夹", "Folder"), C_PRIMARY_DARK,
+                    v -> {
+                        List<Long> one = new ArrayList<>();
+                        one.add(mail.optLong("emailId", 0));
+                        showMoveToFolderDialog(one, () -> showList(true));
+                    }), false);
+        }
+        addTool.accept(toolButton("✎", L("写信", "Compose"), C_PRIMARY_DARK,
+                v -> {
+                    clearComposePrefill();
+                    showCompose(null);
+                }), false);
+        LinearLayout translateTool = toolButton("译", L("翻译", "Translate"),
+                Color.WHITE, v -> {
+                    if (translateAction[0] != null) translateAction[0].run();
+                });
+        translateTool.setBackground(roundedBg(C_PRIMARY, 10));
+        addTool.accept(translateTool, false);
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout body = column();
@@ -1852,38 +3069,6 @@ public class MainActivity extends Activity {
         if (!code.isEmpty()) {
             body.addView(text("验证码：" + code, 21, true, C_PRIMARY_DARK), matchWrapMargin(10));
         }
-
-        // Action buttons.
-        LinearLayout actions = row();
-        actions.setPadding(0, dp(12), 0, dp(4));
-        if (folder == FOLDER_TRASH) {
-            Button restoreBtn = bigButton("恢复这封邮件", true);
-            restoreBtn.setOnClickListener(v -> restoreMail(mail));
-            actions.addView(restoreBtn, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            Button purgeBtn = bigButton("彻底删除", false);
-            purgeBtn.setTextColor(C_DANGER);
-            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            pp.leftMargin = dp(10);
-            purgeBtn.setOnClickListener(v -> confirm("彻底删除",
-                    "彻底删除这封邮件？删了就找不回来了。", "彻底删除",
-                    () -> deleteMail(mail, true)));
-            actions.addView(purgeBtn, pp);
-        } else {
-            Button replyBtn = bigButton("回复", true);
-            replyBtn.setOnClickListener(v -> showCompose(mail));
-            actions.addView(replyBtn, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            Button deleteBtn = bigButton("删除", false);
-            deleteBtn.setTextColor(C_DANGER);
-            LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            dp2.leftMargin = dp(10);
-            deleteBtn.setOnClickListener(v -> deleteMail(mail, false));
-            actions.addView(deleteBtn, dp2);
-        }
-        body.addView(actions);
 
         // Translate button (only translates when tapped).
         final boolean[] showingTranslation = {false};
@@ -1986,10 +3171,41 @@ public class MainActivity extends Activity {
         translateBtn.setOnClickListener(v -> handleTranslateClick(mail, translateBtn,
                 originalBox, translationBox, translatedSubjectView,
                 translatedBodyView, showingTranslation));
+        translateAction[0] = () -> {
+            scroll.smoothScrollTo(0, Math.max(0, translateBtn.getTop() - dp(60)));
+            translateBtn.performClick();
+        };
 
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        setContentView(root);
+        wrapWithDrawer(root);
+        setContentView(drawerRoot);
+    }
+
+    private void clearComposePrefill() {
+        composePrefillTo = null;
+        composePrefillSubject = null;
+        composePrefillContent = null;
+        composeTitleOverride = null;
+        composeDraftId = 0;
+        composeIsForward = false;
+    }
+
+    private void startForward(JSONObject mail) {
+        clearComposePrefill();
+        composeIsForward = true;
+        composeTitleOverride = L("转发", "Forward");
+        String subj = optStr(mail, "subject");
+        composePrefillSubject = subj.startsWith("Fwd:") ? subj : "Fwd: " + subj;
+        String quoted = optStr(mail, "text");
+        if (quoted.trim().isEmpty()) quoted = stripHtml(optStr(mail, "content"));
+        if (quoted.length() > 4000) quoted = quoted.substring(0, 4000) + "…";
+        composePrefillContent = "\n\n—— " + L("转发的邮件", "Forwarded message") + " ——\n"
+                + L("发件人：", "From: ") + optStr(mail, "sendEmail")
+                + "\n" + L("时间：", "Time: ") + formatDetailDate(optStr(mail, "createTime"))
+                + "\n" + L("主题：", "Subject: ") + subj + "\n\n" + quoted;
+        composeReturnToDetail = true;
+        showCompose(null);
     }
 
     private Button barButton(String label) {
@@ -2358,25 +3574,19 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------------ compose
 
     private void showCompose(JSONObject replyTo) {
+        applyTheme();
         screen = "compose";
-        composeReturnToDetail = replyTo != null;
+        if (replyTo != null) composeReturnToDetail = true;
         Account acc = currentAccount();
         if (acc == null) {
             showAccountChooser();
             return;
         }
         LinearLayout root = column();
-        LinearLayout bar = row();
-        bar.setBackgroundColor(C_PRIMARY);
-        bar.setPadding(dp(8), dp(8), dp(8), dp(8));
-        Button backBtn = barButton("← 返回");
-        backBtn.setOnClickListener(v -> onBackPressed());
-        bar.addView(backBtn);
-        TextView barTitle = text(replyTo == null ? "写信" : "回复", 18, true, Color.WHITE);
-        barTitle.setGravity(Gravity.CENTER);
-        bar.addView(barTitle, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        root.addView(bar);
+        String composeTitle = composeTitleOverride != null ? composeTitleOverride
+                : (replyTo == null ? L("写信", "Compose") : L("回复", "Reply"));
+        root.addView(topBar(composeTitle, () -> setDrawerOpen(true), false));
+        root.addView(dividerLine());
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout body = column();
@@ -2402,6 +3612,14 @@ public class MainActivity extends Activity {
         contentEdit.setMinLines(7);
         body.addView(contentEdit, matchWrapMargin(6));
 
+        if (replyTo == null && composePrefillTo != null) toEdit.setText(composePrefillTo);
+        if (replyTo == null && composePrefillSubject != null) {
+            subjectEdit.setText(composePrefillSubject);
+        }
+        if (replyTo == null && composePrefillContent != null) {
+            contentEdit.setText(composePrefillContent);
+            contentEdit.setSelection(0);
+        }
         if (replyTo != null) {
             toEdit.setText(optStr(replyTo, "sendEmail"));
             String subj = optStr(replyTo, "subject");
@@ -2419,8 +3637,26 @@ public class MainActivity extends Activity {
         TextView status = text("", 16, true, C_DANGER);
         body.addView(status, matchWrapMargin(10));
 
-        Button sendBtn = bigButton(replyTo == null ? "发送" : "发送回复", true);
-        body.addView(sendBtn, matchWrapMargin(6));
+        Button draftBtn = bigButton(L("存草稿（本机）", "Save draft (on phone)"), false);
+        body.addView(draftBtn, matchWrapMargin(6));
+        draftBtn.setOnClickListener(v -> {
+            String to = toEdit.getText().toString().trim();
+            String subj = subjectEdit.getText().toString().trim();
+            String content = contentEdit.getText().toString();
+            if (to.isEmpty() && subj.isEmpty() && content.trim().isEmpty()) {
+                status.setText(L("什么都没写，不用存草稿。", "Nothing to save."));
+                return;
+            }
+            long id = saveDraft(acc, composeDraftId, to, subj, content);
+            composeDraftId = id;
+            status.setTextColor(C_PRIMARY_DARK);
+            status.setText(L("已存到草稿箱（本机草稿，只在这部手机上）。",
+                    "Saved as a local draft on this phone."));
+        });
+
+        Button sendBtn = bigButton(replyTo == null
+                ? L("发送", "Send") : L("发送回复", "Send reply"), true);
+        body.addView(sendBtn, matchWrapMargin(8));
         sendBtn.setOnClickListener(v -> {
             List<String> recipients = parseRecipients(toEdit.getText().toString());
             String subject = subjectEdit.getText().toString().trim();
@@ -2475,9 +3711,16 @@ public class MainActivity extends Activity {
                 final Resp fr = r;
                 mainHandler.post(() -> {
                     sendBtn.setEnabled(true);
-                    sendBtn.setText(replyTo == null ? "发送" : "发送回复");
+                    sendBtn.setText(replyTo == null
+                            ? L("发送", "Send") : L("发送回复", "Send reply"));
                     if (fr.ok()) {
-                        toast("发送成功");
+                        if (composeDraftId != 0) {
+                            Set<Long> done = new HashSet<>();
+                            done.add(composeDraftId);
+                            deleteDrafts(acc, done);
+                        }
+                        clearComposePrefill();
+                        toast(L("发送成功", "Sent"));
                         selectedIds.clear();
                         folder = FOLDER_SENT;
                         showList(true);
@@ -2492,7 +3735,8 @@ public class MainActivity extends Activity {
 
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        setContentView(root);
+        wrapWithDrawer(root);
+        setContentView(drawerRoot);
     }
 
     private List<String> parseRecipients(String raw) {
