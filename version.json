@@ -1,8 +1,8 @@
 {
-  "versionName": "1.9",
-  "versionCode": 10,
-  "tag": "v1.9",
-  "apk": "cloud-mail-android-v1.9.apk",
-  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v1.9/cloud-mail-android-v1.9.apk",
-  "notes": "修复版本号显示写死旧版；字体与网页版一样（正文16sp，强制盖过邮件内联大字号）。详见 CHANGELOG.md。"
+  "versionName": "1.10",
+  "versionCode": 11,
+  "tag": "v1.10",
+  "apk": "cloud-mail-android-v1.10.apk",
+  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v1.10/cloud-mail-android-v1.10.apk",
+  "notes": "修复侧边栏滑不下去（文件夹刷新反复重建重置滚动）；菜单间距收紧。详见 CHANGELOG.md。"
 }

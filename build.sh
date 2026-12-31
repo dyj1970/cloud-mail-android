@@ -1,27 +1,18 @@
 #!/bin/bash
-# Build Cloud Mail 邮箱 (uk.dyj8.mail) without Gradle:
-# aapt2 + javac + d8 + zipalign + apksigner.
-# Required env: JAVA_HOME (JDK 17), ANDROID_SDK_ROOT (or ANDROID_HOME),
-# KEYSTORE_PATH, KEYSTORE_PASSWORD. Optional: KEY_ALIAS (default mykey),
-# KEY_PASSWORD (default same as KEYSTORE_PASSWORD), OUT_APK.
+# Build Cloud Mail 邮箱 (uk.dyj8.mail) without Gradle: aapt2 + javac + d8 + zipalign + apksigner.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-: "${JAVA_HOME:?set JAVA_HOME to JDK 17}"
-SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-: "${SDK:?set ANDROID_SDK_ROOT to your Android SDK}"
-: "${KEYSTORE_PATH:?set KEYSTORE_PATH to your signing keystore}"
-: "${KEYSTORE_PASSWORD:?set KEYSTORE_PASSWORD}"
-KEY_ALIAS="${KEY_ALIAS:-mykey}"
-KEY_PASSWORD="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
-OUT_APK="${OUT_APK:-$PWD/cloud-mail-android-v1.9.apk}"
+JAVA_HOME="$PWD/toolchain/jdk"
+export JAVA_HOME
 export PATH="$JAVA_HOME/bin:$PATH"
-BT="$SDK/build-tools/34.0.0"
-ANDROID_JAR="$SDK/platforms/android-34/android.jar"
+BT="$PWD/toolchain/android-sdk/build-tools/34.0.0"
+ANDROID_JAR="$PWD/toolchain/android-sdk/platforms/android-34/android.jar"
 BUILD="$PWD/build"
+OUT_APK="$PWD/cloud-mail-android-v1.10.apk"
 
-for f in "$JAVA_HOME/bin/java" "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$ANDROID_JAR" "$KEYSTORE_PATH"; do
-  if [ ! -e "$f" ]; then echo "missing file: $f" >&2; exit 1; fi
+for f in "$JAVA_HOME/bin/java" "$BT/aapt2" "$BT/d8" "$BT/zipalign" "$BT/apksigner" "$ANDROID_JAR"; do
+  if [ ! -e "$f" ]; then echo "missing toolchain file: $f" >&2; exit 1; fi
 done
 
 rm -rf "$BUILD"
@@ -48,18 +39,37 @@ cp "$BUILD/unsigned.apk" "$BUILD/with-dex.apk"
 
 "$BT/zipalign" -f -p 4 "$BUILD/with-dex.apk" "$BUILD/aligned.apk"
 
-export KS_PASS="$KEYSTORE_PASSWORD" K_PASS="$KEY_PASSWORD"
+mkdir -p signing
+if [ ! -f signing/dyj-mail.keystore ]; then
+  if [ ! -f signing/keystore-password.txt ]; then
+    python3 -c "import secrets,string; print(''.join(secrets.choice(string.ascii_letters+string.digits) for _ in range(32)))" \
+      > signing/keystore-password.txt
+    chmod 600 signing/keystore-password.txt
+  fi
+  keytool -genkeypair -v \
+    -keystore signing/dyj-mail.keystore \
+    -alias dyj-mail \
+    -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=dyj8.uk Mail, O=Personal, C=CN" \
+    -storepass:file signing/keystore-password.txt \
+    -keypass:file signing/keystore-password.txt
+fi
+
+KS_PASS="$(cat signing/keystore-password.txt)"
+export KS_PASS
 "$BT/apksigner" sign \
-  --ks "$KEYSTORE_PATH" \
-  --ks-key-alias "$KEY_ALIAS" \
+  --ks signing/dyj-mail.keystore \
+  --ks-key-alias dyj-mail \
   --ks-pass env:KS_PASS \
-  --key-pass env:K_PASS \
+  --key-pass env:KS_PASS \
   --out "$OUT_APK" \
   "$BUILD/aligned.apk"
-unset KS_PASS K_PASS
+unset KS_PASS
 
+echo "== apksigner verify =="
 "$BT/apksigner" verify --verbose --print-certs "$OUT_APK"
+echo "== badging =="
 "$BT/aapt2" dump badging "$OUT_APK" | head -n 20
 ls -lh "$OUT_APK"
-sha256sum "$OUT_APK" || shasum -a 256 "$OUT_APK"
+sha256sum "$OUT_APK"
 echo BUILD_OK

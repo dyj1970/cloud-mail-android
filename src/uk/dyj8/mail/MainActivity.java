@@ -504,7 +504,7 @@ public class MainActivity extends Activity {
                 setAdminCache(acc, admin);
                 if (changed && drawerPanel != null
                         && drawerPanel.getVisibility() == View.VISIBLE) {
-                    setDrawerOpen(true);
+                    rebuildDrawer();
                 }
             });
         });
@@ -2181,14 +2181,7 @@ public class MainActivity extends Activity {
     private void setDrawerOpen(boolean open) {
         if (drawerPanel == null) return;
         if (open) {
-            // Rebuild so folder list / highlight are current.
-            LinearLayout fresh = buildDrawer();
-            int idx = drawerRoot.indexOfChild(drawerPanel);
-            android.widget.FrameLayout.LayoutParams lp =
-                    (android.widget.FrameLayout.LayoutParams) drawerPanel.getLayoutParams();
-            drawerRoot.removeView(drawerPanel);
-            drawerPanel = fresh;
-            drawerRoot.addView(drawerPanel, idx, lp);
+            rebuildDrawer();
             refreshFolderCache();
             refreshAdminStatus();
         }
@@ -2196,12 +2189,30 @@ public class MainActivity extends Activity {
         if (drawerScrim != null) drawerScrim.setVisibility(open ? View.VISIBLE : View.GONE);
     }
 
+    // Rebuild the drawer panel in place WITHOUT triggering another refresh.
+    // Async callbacks (folder list / admin status) must use this: rebuilding
+    // via setDrawerOpen(true) re-ran refreshFolderCache(), whose callback
+    // rebuilt again — an endless loop resetting the scroll position, so the
+    // sidebar could not be scrolled down to the admin section.
+    private void rebuildDrawer() {
+        if (drawerPanel == null || drawerRoot == null) return;
+        LinearLayout fresh = buildDrawer();
+        int idx = drawerRoot.indexOfChild(drawerPanel);
+        android.widget.FrameLayout.LayoutParams lp =
+                (android.widget.FrameLayout.LayoutParams) drawerPanel.getLayoutParams();
+        boolean wasVisible = drawerPanel.getVisibility() == View.VISIBLE;
+        drawerRoot.removeView(drawerPanel);
+        drawerPanel = fresh;
+        drawerPanel.setVisibility(wasVisible ? View.VISIBLE : View.GONE);
+        drawerRoot.addView(drawerPanel, idx, lp);
+    }
+
     private TextView drawerItem(String icon, String label, boolean active,
                                 boolean dim, Runnable onClick) {
         TextView t = text(icon + "   " + label, 17, active,
                 dim ? Color.parseColor("#9A9AA8") : Color.WHITE);
         t.setGravity(Gravity.CENTER_VERTICAL);
-        t.setMinHeight(dp(52));
+        t.setMinHeight(dp(46));
         t.setPadding(dp(16), dp(6), dp(12), dp(6));
         if (active) t.setBackground(roundedBg(Color.parseColor("#2A2A35"), 10));
         t.setOnClickListener(v -> { setDrawerOpen(false); onClick.run(); });
@@ -2220,6 +2231,8 @@ public class MainActivity extends Activity {
         panel.setBackgroundColor(Color.parseColor("#17171F"));
         panel.setPadding(dp(12), dp(18), dp(12), dp(16));
         ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
         LinearLayout inner = column();
         inner.setBackgroundColor(Color.parseColor("#17171F"));
         scroll.addView(inner);
@@ -2257,11 +2270,11 @@ public class MainActivity extends Activity {
                 + (drawerMoreExpanded ? L("收起", "Collapse") : L("展开", "Expand")),
                 16, false, Color.parseColor("#9A9AA8"));
         toggle.setGravity(Gravity.CENTER_VERTICAL);
-        toggle.setMinHeight(dp(48));
+        toggle.setMinHeight(dp(42));
         toggle.setPadding(dp(16), dp(4), dp(12), dp(4));
         toggle.setOnClickListener(v -> {
             drawerMoreExpanded = !drawerMoreExpanded;
-            setDrawerOpen(true);
+            rebuildDrawer();
         });
         inner.addView(toggle);
 
@@ -2275,11 +2288,11 @@ public class MainActivity extends Activity {
                     + "📁  " + L("文件夹", "Folders"),
                     17, false, Color.parseColor("#C9C9D4"));
             folderHead.setGravity(Gravity.CENTER_VERTICAL);
-            folderHead.setMinHeight(dp(52));
+            folderHead.setMinHeight(dp(46));
             folderHead.setPadding(dp(16), dp(6), dp(12), dp(6));
             folderHead.setOnClickListener(v -> {
                 drawerFoldersExpanded = !drawerFoldersExpanded;
-                setDrawerOpen(true);
+                rebuildDrawer();
             });
             inner.addView(folderHead);
             if (drawerFoldersExpanded) {
@@ -2349,11 +2362,23 @@ public class MainActivity extends Activity {
                 }
             }
             mainHandler.post(() -> {
+                boolean changed = folderCache.size() != list.size();
+                if (!changed) {
+                    for (int i = 0; i < list.size(); i++) {
+                        JSONObject a = folderCache.get(i), b = list.get(i);
+                        if (a.optLong("folderId", 0) != b.optLong("folderId", 0)
+                                || !optStr(a, "name").equals(optStr(b, "name"))) {
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
                 folderCache.clear();
                 folderCache.addAll(list);
-                if (drawerPanel != null && drawerPanel.getVisibility() == View.VISIBLE
+                if (changed && drawerPanel != null
+                        && drawerPanel.getVisibility() == View.VISIBLE
                         && drawerFoldersExpanded) {
-                    setDrawerOpen(true);
+                    rebuildDrawer();
                 }
             });
         });
