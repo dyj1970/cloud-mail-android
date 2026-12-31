@@ -6,6 +6,7 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -91,7 +92,20 @@ public class MainActivity extends Activity {
 
     // Only used to migrate accounts saved by v1.0/v1.1 (which had no server field).
     private static final String LEGACY_SERVER = "https://mail.dyj8.uk";
-    static final String APP_VERSION_NAME = "1.7";
+    private String cachedVersionName = null;
+
+    /** Real version from the installed package; never hard-code it. */
+    private String appVersionName() {
+        if (cachedVersionName == null) {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                cachedVersionName = info.versionName == null ? "" : info.versionName;
+            } catch (Exception e) {
+                cachedVersionName = "";
+            }
+        }
+        return cachedVersionName;
+    }
     private static final String UPDATE_API =
             "https://api.github.com/repos/dyj1970/cloud-mail-android/releases/latest";
     private static final String RELEASES_URL =
@@ -927,7 +941,7 @@ public class MainActivity extends Activity {
         root.addView(regBtn, matchWrapMargin(10));
         regBtn.setOnClickListener(v -> showAddAccount(null, null, null, true));
 
-        Button updBtn = bigButton("检查更新（当前 v" + APP_VERSION_NAME + "）", false);
+        Button updBtn = bigButton("检查更新（当前 v" + appVersionName() + "）", false);
         root.addView(updBtn, matchWrapMargin(10));
         updBtn.setOnClickListener(v -> checkForUpdate(true));
 
@@ -1319,7 +1333,7 @@ public class MainActivity extends Activity {
         card.addView(regBtn, matchWrapMargin(8));
 
         Button updBtn = bigButton(L("检查更新", "Check for updates")
-                + " (v" + APP_VERSION_NAME + ")", false);
+                + " (v" + appVersionName() + ")", false);
         updBtn.setOnClickListener(v -> {
             dialog.dismiss();
             checkForUpdate(true);
@@ -1835,7 +1849,7 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(20000);
                 conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "CloudMailAndroid/" + APP_VERSION_NAME);
+                conn.setRequestProperty("User-Agent", "CloudMailAndroid/" + appVersionName());
                 int status = conn.getResponseCode();
                 if (status == 200) {
                     info = UpdateUtil.parseRelease(new JSONObject(readAll(conn.getInputStream())));
@@ -1870,7 +1884,7 @@ public class MainActivity extends Activity {
                     }
                     return;
                 }
-                if (UpdateUtil.compareVersions(fInfo.tag, APP_VERSION_NAME) > 0) {
+                if (UpdateUtil.compareVersions(fInfo.tag, appVersionName()) > 0) {
                     if (!manual && updatePromptShown) return;
                     updatePromptShown = true;
                     String notes = fInfo.notes == null ? "" : fInfo.notes.trim();
@@ -1884,7 +1898,7 @@ public class MainActivity extends Activity {
                             .setNegativeButton("以后再说", null)
                             .show();
                 } else if (manual) {
-                    toast("已经是最新版 v" + APP_VERSION_NAME);
+                    toast("已经是最新版 v" + appVersionName());
                 }
             });
         });
@@ -1913,7 +1927,7 @@ public class MainActivity extends Activity {
                 conn.setInstanceFollowRedirects(true);
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(60000);
-                conn.setRequestProperty("User-Agent", "CloudMailAndroid/" + APP_VERSION_NAME);
+                conn.setRequestProperty("User-Agent", "CloudMailAndroid/" + appVersionName());
                 conn.setRequestProperty("Accept", "application/octet-stream");
                 if (conn.getResponseCode() != 200) throw new Exception("http");
                 MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -3006,7 +3020,7 @@ public class MainActivity extends Activity {
             if (who.trim().isEmpty()) who = "（未知发件人）";
         }
         LinearLayout headRow = row();
-        TextView whoView = text((unread ? "● 未读  " : "") + who, 15, unread, unread ? C_PRIMARY_DARK : C_TEXT);
+        TextView whoView = text((unread ? "● 未读  " : "") + who, 14, unread, unread ? C_PRIMARY_DARK : C_TEXT);
         whoView.setSingleLine(true);
         whoView.setEllipsize(TextUtils.TruncateAt.END);
         headRow.addView(whoView, new LinearLayout.LayoutParams(0,
@@ -3021,20 +3035,20 @@ public class MainActivity extends Activity {
 
         String subject = optStr(item, "subject");
         if (subject.isEmpty()) subject = "（无主题）";
-        TextView subjectView = text(subject, 17, true, C_TEXT);
+        TextView subjectView = text(subject, 16, true, C_TEXT);
         subjectView.setMaxLines(2);
         subjectView.setEllipsize(TextUtils.TruncateAt.END);
         rowLayout.addView(subjectView, matchWrapMargin(2));
 
         String code = optStr(item, "code");
         if (!code.isEmpty()) {
-            rowLayout.addView(text("验证码：" + code, 17, true, C_PRIMARY_DARK), matchWrapMargin(2));
+            rowLayout.addView(text("验证码：" + code, 16, true, C_PRIMARY_DARK), matchWrapMargin(2));
         }
 
         String summary = folder == FOLDER_DRAFT
                 ? optStr(item, "content") : optStr(item, "summary");
         if (!summary.isEmpty()) {
-            TextView sumView = text(summary, 14, false, C_SECONDARY);
+            TextView sumView = text(summary, 13, false, C_SECONDARY);
             sumView.setMaxLines(2);
             sumView.setEllipsize(TextUtils.TruncateAt.END);
             rowLayout.addView(sumView, matchWrapMargin(2));
@@ -3360,7 +3374,7 @@ public class MainActivity extends Activity {
         ws.setLoadWithOverviewMode(true);
         ws.setUseWideViewPort(true);
         ws.setTextZoom(100);
-        ws.setDefaultFontSize(18);
+        ws.setDefaultFontSize(16);
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
         web.setWebViewClient(new WebViewClient() {
@@ -3398,8 +3412,13 @@ public class MainActivity extends Activity {
         String wrapped = "<html><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
                 + "<style>html,body{height:auto!important;overflow:visible!important;}"
-                + "body{font-size:18px;line-height:1.6;color:#111;"
+                + "body{font-size:16px;line-height:1.5;color:#111;"
                 + "font-family:sans-serif;word-break:break-word;padding:4px;margin:0;}"
+                // Force web-size text: mail HTML often carries inline
+                // large font sizes that would otherwise override body.
+                + "*{font-size:16px!important;line-height:1.5!important;}"
+                + "h1{font-size:22px!important;}h2{font-size:20px!important;}"
+                + "h3{font-size:18px!important;}"
                 + "img{max-width:100%!important;height:auto!important;}"
                 + "table{max-width:100%!important;}*{max-width:100%!important;}"
                 + "a{color:#1565C0;}</style></head><body>"
@@ -3479,18 +3498,18 @@ public class MainActivity extends Activity {
         scroll.addView(body);
 
         String subject = optStr(mail, "subject");
-        body.addView(text(subject.isEmpty() ? "（无主题）" : subject, 22, true, C_TEXT));
+        body.addView(text(subject.isEmpty() ? "（无主题）" : subject, 20, true, C_TEXT));
 
         String name = optStr(mail, "name");
         String from = optStr(mail, "sendEmail");
         body.addView(text("发件人：" + (name.isEmpty() ? from : name + " <" + from + ">"),
-                15, false, C_TEXT), matchWrapMargin(10));
+                14, false, C_TEXT), matchWrapMargin(10));
         String recipients = recipientText(mail);
         if (!recipients.isEmpty()) {
-            body.addView(text("收件人：" + recipients, 15, false, C_TEXT), matchWrapMargin(4));
+            body.addView(text("收件人：" + recipients, 14, false, C_TEXT), matchWrapMargin(4));
         }
         body.addView(text("时间：" + formatDetailDate(optStr(mail, "createTime")),
-                15, false, C_SECONDARY), matchWrapMargin(4));
+                14, false, C_SECONDARY), matchWrapMargin(4));
         String code = optStr(mail, "code");
         if (!code.isEmpty()) {
             body.addView(text("验证码：" + code, 20, true, C_PRIMARY_DARK), matchWrapMargin(10));
@@ -3508,10 +3527,11 @@ public class MainActivity extends Activity {
         translationBox.setBackgroundColor(C_LIGHT);
         translationBox.setPadding(dp(12), dp(10), dp(12), dp(12));
         translationBox.setVisibility(View.GONE);
-        translationBox.addView(text("中文译文", 17, true, C_PRIMARY_DARK));
-        TextView translatedSubjectView = text("", 17, true, C_TEXT);
+        translationBox.addView(text("中文译文", 16, true, C_PRIMARY_DARK));
+        TextView translatedSubjectView = text("", 16, true, C_TEXT);
         translationBox.addView(translatedSubjectView, matchWrapMargin(6));
-        TextView translatedBodyView = text("", 18, false, C_TEXT);
+        TextView translatedBodyView = text("", 16, false, C_TEXT);
+        translatedBodyView.setLineSpacing(0, 1.5f);
         translatedBodyView.setTextIsSelectable(true);
         translationBox.addView(translatedBodyView, matchWrapMargin(8));
         body.addView(translationBox, matchWrapMargin(10));
@@ -3538,7 +3558,8 @@ public class MainActivity extends Activity {
             originalBox.addView(text("正文可以双指放大看。点里面的链接会用浏览器打开。",
                     13, false, C_SECONDARY), matchWrapMargin(4));
         } else if (!plain.trim().isEmpty()) {
-            TextView tv = text(plain, 18, false, C_TEXT);
+            TextView tv = text(plain, 16, false, C_TEXT);
+            tv.setLineSpacing(0, 1.5f);
             tv.setTextIsSelectable(true);
             originalBox.addView(tv, matchWrapMargin(10));
         } else {
@@ -4224,7 +4245,7 @@ public class MainActivity extends Activity {
     }
 
     private TextView kvText(String label, String value) {
-        TextView t = text(label + "：" + value, 16, false, C_TEXT);
+        TextView t = text(label + "：" + value, 14, false, C_TEXT);
         t.setPadding(0, dp(2), 0, dp(2));
         return t;
     }
@@ -4921,7 +4942,7 @@ public class MainActivity extends Activity {
         head.addView(check);
         String subject = optStr(item, "subject");
         TextView title = text(subject.isEmpty() ? L("（无主题）", "(no subject)") : subject,
-                17, true, C_TEXT);
+                16, true, C_TEXT);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         head.addView(title, new LinearLayout.LayoutParams(0,
@@ -4944,7 +4965,7 @@ public class MainActivity extends Activity {
                 badge + " · " + formatDetailDate(optStr(item, "createTime"))));
         String summary = optStr(item, "summary");
         if (!summary.isEmpty()) {
-            TextView s = text(summary, 14, false, C_SECONDARY);
+            TextView s = text(summary, 13, false, C_SECONDARY);
             s.setMaxLines(2);
             s.setEllipsize(TextUtils.TruncateAt.END);
             card.addView(s, matchWrapMargin(4));
@@ -4990,7 +5011,7 @@ public class MainActivity extends Activity {
             JSONObject mail = (JSONObject) r.data;
             String subject = optStr(mail, "subject");
             holder.addView(text(subject.isEmpty() ? L("（无主题）", "(no subject)") : subject,
-                    22, true, C_TEXT));
+                    20, true, C_TEXT));
             holder.addView(kvText(L("发件人", "From"),
                     firstNonEmpty(optStr(mail, "name"), "")
                             + " <" + optStr(mail, "sendEmail") + ">"), matchWrapMargin(8));
@@ -5009,7 +5030,8 @@ public class MainActivity extends Activity {
                         14, false, C_SECONDARY), matchWrapMargin(4));
             } else {
                 TextView bodyView = text(body.isEmpty()
-                        ? L("（没有正文）", "(no body)") : body, 18, false, C_TEXT);
+                        ? L("（没有正文）", "(no body)") : body, 16, false, C_TEXT);
+                bodyView.setLineSpacing(0, 1.5f);
                 bodyView.setTextIsSelectable(true);
                 holder.addView(bodyView, matchWrapMargin(10));
             }

@@ -1,8 +1,8 @@
 {
-  "versionName": "1.8",
-  "versionCode": 9,
-  "tag": "v1.8",
-  "apk": "cloud-mail-android-v1.8.apk",
-  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v1.8/cloud-mail-android-v1.8.apk",
-  "notes": "字体接近网页版大一号；详情工具栏 8 个按键一行排满不用横滑；去掉正文上方翻译按钮，只保留工具栏翻译。详见 CHANGELOG.md。"
+  "versionName": "1.9",
+  "versionCode": 10,
+  "tag": "v1.9",
+  "apk": "cloud-mail-android-v1.9.apk",
+  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v1.9/cloud-mail-android-v1.9.apk",
+  "notes": "修复版本号显示写死旧版；字体与网页版一样（正文16sp，强制盖过邮件内联大字号）。详见 CHANGELOG.md。"
 }
