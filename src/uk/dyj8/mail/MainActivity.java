@@ -40,7 +40,6 @@ import android.webkit.WebViewClient;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
-import android.widget.HorizontalScrollView;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -802,7 +801,7 @@ public class MainActivity extends Activity {
     private Button bigButton(String label, boolean primary) {
         Button b = new Button(this);
         b.setText(label);
-        b.setTextSize(17);
+        b.setTextSize(16);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setAllCaps(false);
         b.setSingleLine(true);
@@ -825,7 +824,7 @@ public class MainActivity extends Activity {
     private EditText bigEdit(String hint, int inputType) {
         EditText e = new EditText(this);
         e.setHint(hint);
-        e.setTextSize(17);
+        e.setTextSize(16);
         e.setTextColor(C_TEXT);
         e.setHintTextColor(Color.parseColor("#888888"));
         e.setInputType(inputType);
@@ -3007,7 +3006,7 @@ public class MainActivity extends Activity {
             if (who.trim().isEmpty()) who = "（未知发件人）";
         }
         LinearLayout headRow = row();
-        TextView whoView = text((unread ? "● 未读  " : "") + who, 16, unread, unread ? C_PRIMARY_DARK : C_TEXT);
+        TextView whoView = text((unread ? "● 未读  " : "") + who, 15, unread, unread ? C_PRIMARY_DARK : C_TEXT);
         whoView.setSingleLine(true);
         whoView.setEllipsize(TextUtils.TruncateAt.END);
         headRow.addView(whoView, new LinearLayout.LayoutParams(0,
@@ -3022,27 +3021,27 @@ public class MainActivity extends Activity {
 
         String subject = optStr(item, "subject");
         if (subject.isEmpty()) subject = "（无主题）";
-        TextView subjectView = text(subject, 18, true, C_TEXT);
+        TextView subjectView = text(subject, 17, true, C_TEXT);
         subjectView.setMaxLines(2);
         subjectView.setEllipsize(TextUtils.TruncateAt.END);
         rowLayout.addView(subjectView, matchWrapMargin(2));
 
         String code = optStr(item, "code");
         if (!code.isEmpty()) {
-            rowLayout.addView(text("验证码：" + code, 18, true, C_PRIMARY_DARK), matchWrapMargin(2));
+            rowLayout.addView(text("验证码：" + code, 17, true, C_PRIMARY_DARK), matchWrapMargin(2));
         }
 
         String summary = folder == FOLDER_DRAFT
                 ? optStr(item, "content") : optStr(item, "summary");
         if (!summary.isEmpty()) {
-            TextView sumView = text(summary, 15, false, C_SECONDARY);
+            TextView sumView = text(summary, 14, false, C_SECONDARY);
             sumView.setMaxLines(2);
             sumView.setEllipsize(TextUtils.TruncateAt.END);
             rowLayout.addView(sumView, matchWrapMargin(2));
         }
         if (folder != FOLDER_DRAFT) {
             boolean starred = item.optInt("isStar", 0) == 1;
-            TextView starView = text(starred ? "★" : "☆", 24, starred,
+            TextView starView = text(starred ? "★" : "☆", 21, starred,
                     starred ? Color.parseColor("#F9A825") : C_SECONDARY);
             starView.setGravity(Gravity.CENTER);
             starView.setMinWidth(dp(48));
@@ -3290,15 +3289,17 @@ public class MainActivity extends Activity {
                                     View.OnClickListener listener) {
         LinearLayout b = column();
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(10), dp(6), dp(10), dp(6));
-        b.setMinimumWidth(dp(64));
-        b.setBackground(roundedBg(C_LIGHT, 10));
-        TextView ic = text(icon, 22, true, color);
+        b.setPadding(dp(1), dp(4), dp(1), dp(4));
+        b.setMinimumWidth(0);
+        b.setMinimumHeight(dp(48));
+        b.setBackground(roundedBg(C_LIGHT, 8));
+        TextView ic = text(icon, 18, true, color);
         ic.setGravity(Gravity.CENTER);
         b.addView(ic);
-        TextView lb = text(label, 14, true, color);
+        TextView lb = text(label, 11, true, color);
         lb.setGravity(Gravity.CENTER);
         lb.setSingleLine(true);
+        lb.setEllipsize(TextUtils.TruncateAt.END);
         b.addView(lb);
         b.setOnClickListener(listener);
         return b;
@@ -3358,8 +3359,8 @@ public class MainActivity extends Activity {
         ws.setDomStorageEnabled(false);
         ws.setLoadWithOverviewMode(true);
         ws.setUseWideViewPort(true);
-        ws.setTextZoom(115);
-        ws.setDefaultFontSize(17);
+        ws.setTextZoom(100);
+        ws.setDefaultFontSize(18);
         ws.setBuiltInZoomControls(true);
         ws.setDisplayZoomControls(false);
         web.setWebViewClient(new WebViewClient() {
@@ -3397,7 +3398,7 @@ public class MainActivity extends Activity {
         String wrapped = "<html><head><meta charset=\"utf-8\">"
                 + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
                 + "<style>html,body{height:auto!important;overflow:visible!important;}"
-                + "body{font-size:18px;line-height:1.55;color:#111;"
+                + "body{font-size:18px;line-height:1.6;color:#111;"
                 + "font-family:sans-serif;word-break:break-word;padding:4px;margin:0;}"
                 + "img{max-width:100%!important;height:auto!important;}"
                 + "table{max-width:100%!important;}*{max-width:100%!important;}"
@@ -3416,20 +3417,18 @@ public class MainActivity extends Activity {
         root.addView(topBar(L("邮件详情", "Message"), () -> setDrawerOpen(true), false));
         root.addView(dividerLine());
 
-        // Web-style toolbar: icon + clear label, horizontally scrollable.
+        // Compact toolbar: all actions share one row at equal width,
+        // small icon + label, no horizontal scrolling.
         final Runnable[] translateAction = new Runnable[1];
-        HorizontalScrollView toolScroll = new HorizontalScrollView(this);
-        toolScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout tools = row();
-        tools.setPadding(dp(8), dp(8), dp(8), dp(8));
-        toolScroll.addView(tools);
-        root.addView(toolScroll);
+        tools.setPadding(dp(6), dp(6), dp(6), dp(6));
+        root.addView(tools);
         root.addView(dividerLine());
 
         java.util.function.BiConsumer<LinearLayout, Boolean> addTool = (b, first) -> {
             LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (!first) tp.leftMargin = dp(8);
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (!first) tp.leftMargin = dp(4);
             tools.addView(b, tp);
         };
         addTool.accept(toolButton("←", L("返回", "Back"), C_TEXT,
@@ -3471,7 +3470,7 @@ public class MainActivity extends Activity {
                 Color.WHITE, v -> {
                     if (translateAction[0] != null) translateAction[0].run();
                 });
-        translateTool.setBackground(roundedBg(C_PRIMARY, 10));
+        translateTool.setBackground(roundedBg(C_PRIMARY, 8));
         addTool.accept(translateTool, false);
 
         ScrollView scroll = new ScrollView(this);
@@ -3480,45 +3479,37 @@ public class MainActivity extends Activity {
         scroll.addView(body);
 
         String subject = optStr(mail, "subject");
-        body.addView(text(subject.isEmpty() ? "（无主题）" : subject, 21, true, C_TEXT));
+        body.addView(text(subject.isEmpty() ? "（无主题）" : subject, 22, true, C_TEXT));
 
         String name = optStr(mail, "name");
         String from = optStr(mail, "sendEmail");
         body.addView(text("发件人：" + (name.isEmpty() ? from : name + " <" + from + ">"),
-                16, false, C_TEXT), matchWrapMargin(10));
+                15, false, C_TEXT), matchWrapMargin(10));
         String recipients = recipientText(mail);
         if (!recipients.isEmpty()) {
-            body.addView(text("收件人：" + recipients, 16, false, C_TEXT), matchWrapMargin(4));
+            body.addView(text("收件人：" + recipients, 15, false, C_TEXT), matchWrapMargin(4));
         }
         body.addView(text("时间：" + formatDetailDate(optStr(mail, "createTime")),
-                16, false, C_SECONDARY), matchWrapMargin(4));
+                15, false, C_SECONDARY), matchWrapMargin(4));
         String code = optStr(mail, "code");
         if (!code.isEmpty()) {
-            body.addView(text("验证码：" + code, 21, true, C_PRIMARY_DARK), matchWrapMargin(10));
+            body.addView(text("验证码：" + code, 20, true, C_PRIMARY_DARK), matchWrapMargin(10));
         }
 
-        // Translate button (only translates when tapped).
+        // Translation is triggered only from the toolbar "翻译" button.
         final boolean[] showingTranslation = {false};
-        Button translateBtn = bigButton(
-                translatedForEmailId == mail.optLong("emailId", -2)
-                        && !translatedBody.isEmpty() ? "看译文" : "翻译成中文", true);
-        translateBtn.setTextSize(15);
-        translateBtn.setMinHeight(dp(40));
-        translateBtn.setPadding(dp(18), dp(4), dp(18), dp(4));
-        LinearLayout.LayoutParams translateParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        translateParams.topMargin = dp(8);
-        translateParams.gravity = Gravity.START;
-        body.addView(translateBtn, translateParams);
-        body.addView(text("点翻译时邮件文字会发给谷歌翻译；不点不发。",
-                13, false, C_SECONDARY), matchWrapMargin(4));
+        TextView translateLabel = (TextView) translateTool.getChildAt(1);
+        if (translatedForEmailId == mail.optLong("emailId", -2)
+                && !translatedBody.isEmpty()) {
+            translateLabel.setText(L("看译文", "Translation"));
+        }
 
         LinearLayout translationBox = column();
         translationBox.setBackgroundColor(C_LIGHT);
         translationBox.setPadding(dp(12), dp(10), dp(12), dp(12));
         translationBox.setVisibility(View.GONE);
-        translationBox.addView(text("中文译文", 18, true, C_PRIMARY_DARK));
-        TextView translatedSubjectView = text("", 18, true, C_TEXT);
+        translationBox.addView(text("中文译文", 17, true, C_PRIMARY_DARK));
+        TextView translatedSubjectView = text("", 17, true, C_TEXT);
         translationBox.addView(translatedSubjectView, matchWrapMargin(6));
         TextView translatedBodyView = text("", 18, false, C_TEXT);
         translatedBodyView.setTextIsSelectable(true);
@@ -3527,8 +3518,10 @@ public class MainActivity extends Activity {
 
         View divider = new View(this);
         divider.setBackgroundColor(C_BORDER);
-        body.addView(divider, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        dividerParams.topMargin = dp(12);
+        body.addView(divider, dividerParams);
 
         LinearLayout originalBox = column();
         body.addView(originalBox);
@@ -3543,18 +3536,18 @@ public class MainActivity extends Activity {
             // last line and the hint below never covers body text.
             originalBox.addView(web, matchWrapMargin(8));
             originalBox.addView(text("正文可以双指放大看。点里面的链接会用浏览器打开。",
-                    14, false, C_SECONDARY), matchWrapMargin(4));
+                    13, false, C_SECONDARY), matchWrapMargin(4));
         } else if (!plain.trim().isEmpty()) {
             TextView tv = text(plain, 18, false, C_TEXT);
             tv.setTextIsSelectable(true);
             originalBox.addView(tv, matchWrapMargin(10));
         } else {
-            originalBox.addView(text("这封邮件没有正文。", 17, false, C_SECONDARY), matchWrapMargin(10));
+            originalBox.addView(text("这封邮件没有正文。", 16, false, C_SECONDARY), matchWrapMargin(10));
         }
 
         JSONArray atts = mail.optJSONArray("attList");
         if (atts != null && atts.length() > 0) {
-            body.addView(text("附件（" + atts.length() + " 个）", 17, true, C_TEXT),
+            body.addView(text("附件（" + atts.length() + " 个）", 16, true, C_TEXT),
                     matchWrapMargin(14));
             for (int i = 0; i < atts.length(); i++) {
                 JSONObject att = atts.optJSONObject(i);
@@ -3563,19 +3556,15 @@ public class MainActivity extends Activity {
                 long size = att.optLong("size", 0);
                 body.addView(text("📎 " + (fn.isEmpty() ? "附件" : fn)
                         + (size > 0 ? "（" + formatSize(size) + "）" : ""),
-                        16, false, C_TEXT), matchWrapMargin(4));
+                        15, false, C_TEXT), matchWrapMargin(4));
             }
             body.addView(text("这一版 App 还不能下载附件，需要附件时请打开网页版邮箱。",
                     14, false, C_SECONDARY), matchWrapMargin(6));
         }
 
-        translateBtn.setOnClickListener(v -> handleTranslateClick(mail, translateBtn,
+        translateAction[0] = () -> handleTranslateClick(mail, translateLabel,
                 originalBox, translationBox, translatedSubjectView,
-                translatedBodyView, showingTranslation));
-        translateAction[0] = () -> {
-            scroll.smoothScrollTo(0, Math.max(0, translateBtn.getTop() - dp(60)));
-            translateBtn.performClick();
-        };
+                translatedBodyView, showingTranslation);
 
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -3632,7 +3621,7 @@ public class MainActivity extends Activity {
     private boolean googleTranslateFailed = false;
     private boolean myMemoryFailed = false;
 
-    private void handleTranslateClick(JSONObject mail, Button btn,
+    private void handleTranslateClick(JSONObject mail, TextView btn,
                                       LinearLayout originalBox,
                                       LinearLayout translationBox,
                                       TextView tSubjectView, TextView tBodyView,
@@ -3642,7 +3631,7 @@ public class MainActivity extends Activity {
             showingTranslation[0] = false;
             translationBox.setVisibility(View.GONE);
             originalBox.setVisibility(View.VISIBLE);
-            btn.setText("看译文");
+            btn.setText(L("看译文", "Translation"));
             return;
         }
         if (translatedForEmailId == emailId && !translatedBody.isEmpty()) {
@@ -3665,7 +3654,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showTranslation(Button btn, LinearLayout originalBox,
+    private void showTranslation(TextView btn, LinearLayout originalBox,
                                  LinearLayout translationBox,
                                  TextView tSubjectView, TextView tBodyView,
                                  boolean[] showingTranslation) {
@@ -3677,10 +3666,10 @@ public class MainActivity extends Activity {
         translationBox.setVisibility(View.VISIBLE);
         originalBox.setVisibility(View.GONE);
         showingTranslation[0] = true;
-        btn.setText("看原文");
+        btn.setText(L("看原文", "Original"));
     }
 
-    private void startTranslation(JSONObject mail, Button btn,
+    private void startTranslation(JSONObject mail, TextView btn,
                                   LinearLayout originalBox,
                                   LinearLayout translationBox,
                                   TextView tSubjectView, TextView tBodyView,
@@ -3692,7 +3681,7 @@ public class MainActivity extends Activity {
         if (truncated) bodyText = bodyText.substring(0, 15000);
         final String fBody = bodyText;
         btn.setEnabled(false);
-        btn.setText("正在翻译…");
+        btn.setText(L("翻译中", "Working"));
         executor.execute(() -> {
             googleTranslateFailed = false;
             myMemoryFailed = false;
@@ -3700,13 +3689,13 @@ public class MainActivity extends Activity {
                     (done, total) -> mainHandler.post(() -> {
                         if (detailMail != null
                                 && detailMail.optLong("emailId", -2) == emailId) {
-                            btn.setText("正在翻译…（第 " + done + "/" + total + " 段）");
+                            btn.setText(L("翻译中", "Working") + " " + done + "/" + total);
                         }
                     }));
             mainHandler.post(() -> {
                 btn.setEnabled(true);
                 if (result == null) {
-                    btn.setText("翻译成中文");
+                    btn.setText(L("翻译", "Translate"));
                     new AlertDialog.Builder(this)
                             .setTitle("翻译失败")
                             .setMessage("翻译失败，可能是网络问题。开代理/VPN 再试一次，或者把邮件截图发给 Muse 翻译。")
@@ -3724,7 +3713,7 @@ public class MainActivity extends Activity {
                     showTranslation(btn, originalBox, translationBox,
                             tSubjectView, tBodyView, showingTranslation);
                 } else {
-                    btn.setText("看译文");
+                    btn.setText(L("看译文", "Translation"));
                 }
             });
         });
@@ -4955,7 +4944,7 @@ public class MainActivity extends Activity {
                 badge + " · " + formatDetailDate(optStr(item, "createTime"))));
         String summary = optStr(item, "summary");
         if (!summary.isEmpty()) {
-            TextView s = text(summary, 15, false, C_SECONDARY);
+            TextView s = text(summary, 14, false, C_SECONDARY);
             s.setMaxLines(2);
             s.setEllipsize(TextUtils.TruncateAt.END);
             card.addView(s, matchWrapMargin(4));
@@ -5001,7 +4990,7 @@ public class MainActivity extends Activity {
             JSONObject mail = (JSONObject) r.data;
             String subject = optStr(mail, "subject");
             holder.addView(text(subject.isEmpty() ? L("（无主题）", "(no subject)") : subject,
-                    20, true, C_TEXT));
+                    22, true, C_TEXT));
             holder.addView(kvText(L("发件人", "From"),
                     firstNonEmpty(optStr(mail, "name"), "")
                             + " <" + optStr(mail, "sendEmail") + ">"), matchWrapMargin(8));
@@ -5020,7 +5009,7 @@ public class MainActivity extends Activity {
                         14, false, C_SECONDARY), matchWrapMargin(4));
             } else {
                 TextView bodyView = text(body.isEmpty()
-                        ? L("（没有正文）", "(no body)") : body, 17, false, C_TEXT);
+                        ? L("（没有正文）", "(no body)") : body, 18, false, C_TEXT);
                 bodyView.setTextIsSelectable(true);
                 holder.addView(bodyView, matchWrapMargin(10));
             }
