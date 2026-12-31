@@ -3,6 +3,7 @@ package uk.dyj8.mail;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -29,6 +30,7 @@ import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
 import android.util.Base64;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebResourceRequest;
@@ -90,7 +92,7 @@ public class MainActivity extends Activity {
 
     // Only used to migrate accounts saved by v1.0/v1.1 (which had no server field).
     private static final String LEGACY_SERVER = "https://mail.dyj8.uk";
-    static final String APP_VERSION_NAME = "1.6";
+    static final String APP_VERSION_NAME = "1.7";
     private static final String UPDATE_API =
             "https://api.github.com/repos/dyj1970/cloud-mail-android/releases/latest";
     private static final String RELEASES_URL =
@@ -1404,6 +1406,7 @@ public class MainActivity extends Activity {
         root.addView(dividerLine());
 
         ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
         LinearLayout body = column();
         body.setPadding(dp(18), dp(6), dp(18), dp(24));
         scroll.addView(body);
@@ -3301,6 +3304,109 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    /**
+     * WebView that measures itself to the full height of its HTML content,
+     * so it can sit inside the detail page ScrollView as one scrolling flow:
+     * subject / sender / translate / body / attachments / hint all scroll
+     * together and a long mail is never clipped to a fixed height.
+     * Single-finger vertical drags are handed to the parent ScrollView;
+     * two-finger pinch stays with the WebView for zooming, taps still
+     * reach links.
+     */
+    private static class AutoHeightWebView extends WebView {
+        AutoHeightWebView(Context context) {
+            super(context);
+            setVerticalScrollBarEnabled(false);
+            setHorizontalScrollBarEnabled(false);
+            setOverScrollMode(View.OVER_SCROLL_NEVER);
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            // Ask for (effectively) unbounded height: measured height then
+            // equals the real content height, however long the mail is.
+            int unbounded = MeasureSpec.makeMeasureSpec(
+                    Integer.MAX_VALUE >> 2, MeasureSpec.AT_MOST);
+            super.onMeasure(widthMeasureSpec, unbounded);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            if (event.getPointerCount() >= 2) {
+                // Pinch zoom belongs to the WebView.
+                if (getParent() != null) {
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                }
+            }
+            boolean handled = super.onTouchEvent(event);
+            if (event.getPointerCount() < 2 && getParent() != null) {
+                // Single finger: let the outer ScrollView intercept
+                // vertical drags so the whole detail page scrolls.
+                // (WebView asks to keep touches for its own scrolling;
+                // it has no inner scroll range at full content height.)
+                getParent().requestDisallowInterceptTouchEvent(false);
+            }
+            return handled;
+        }
+    }
+
+    /** Build a full-content-height WebView for an HTML mail body. */
+    private WebView mailBodyWebView(String html, String server) {
+        WebView web = new AutoHeightWebView(this);
+        WebSettings ws = web.getSettings();
+        ws.setJavaScriptEnabled(false);
+        ws.setDomStorageEnabled(false);
+        ws.setLoadWithOverviewMode(true);
+        ws.setUseWideViewPort(true);
+        ws.setTextZoom(115);
+        ws.setDefaultFontSize(17);
+        ws.setBuiltInZoomControls(true);
+        ws.setDisplayZoomControls(false);
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                try {
+                    String url = request.getUrl().toString();
+                    if (url.startsWith("http://") || url.startsWith("https://")
+                            || url.startsWith("mailto:") || url.startsWith("tel:")) {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    }
+                } catch (Exception ignored) {
+                }
+                return true;
+            }
+
+            @Override
+            public void onScaleChanged(WebView view, float oldScale, float newScale) {
+                // Zooming changes the content height; re-measure so the
+                // surrounding page grows/shrinks with it instead of clipping.
+                view.post(view::requestLayout);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // Content (and late-loading images) can change the height
+                // after first layout; re-measure a few times so nothing
+                // at the end of a long mail stays clipped.
+                view.requestLayout();
+                view.postDelayed(view::requestLayout, 400);
+                view.postDelayed(view::requestLayout, 1500);
+            }
+        });
+        String fixed = html.replace("{{domain}}", server + "/");
+        String wrapped = "<html><head><meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+                + "<style>html,body{height:auto!important;overflow:visible!important;}"
+                + "body{font-size:18px;line-height:1.55;color:#111;"
+                + "font-family:sans-serif;word-break:break-word;padding:4px;margin:0;}"
+                + "img{max-width:100%!important;height:auto!important;}"
+                + "table{max-width:100%!important;}*{max-width:100%!important;}"
+                + "a{color:#1565C0;}</style></head><body>"
+                + fixed + "</body></html>";
+        web.loadDataWithBaseURL(server + "/", wrapped, "text/html", "utf-8", null);
+        return web;
+    }
+
     private void showDetail(JSONObject mail, boolean fresh) {
         applyTheme();
         screen = "detail";
@@ -3370,7 +3476,7 @@ public class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout body = column();
-        body.setPadding(dp(16), dp(12), dp(16), dp(20));
+        body.setPadding(dp(16), dp(12), dp(16), dp(32));
         scroll.addView(body);
 
         String subject = optStr(mail, "subject");
@@ -3430,44 +3536,12 @@ public class MainActivity extends Activity {
         String html = optStr(mail, "content");
         String plain = optStr(mail, "text");
         if (!html.trim().isEmpty()) {
-            WebView web = new WebView(this);
-            WebSettings ws = web.getSettings();
-            ws.setJavaScriptEnabled(false);
-            ws.setDomStorageEnabled(false);
-            ws.setLoadWithOverviewMode(true);
-            ws.setUseWideViewPort(true);
-            ws.setTextZoom(115);
-            ws.setDefaultFontSize(17);
-            ws.setBuiltInZoomControls(true);
-            ws.setDisplayZoomControls(false);
-            web.setWebViewClient(new WebViewClient() {
-                @Override
-                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                    try {
-                        String url = request.getUrl().toString();
-                        if (url.startsWith("http://") || url.startsWith("https://")
-                                || url.startsWith("mailto:") || url.startsWith("tel:")) {
-                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                        }
-                    } catch (Exception ignored) {
-                    }
-                    return true;
-                }
-            });
             String server = acc == null ? "" : acc.server;
-            String fixed = html.replace("{{domain}}", server + "/");
-            String wrapped = "<html><head><meta charset=\"utf-8\">"
-                    + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-                    + "<style>body{font-size:18px;line-height:1.55;color:#111;"
-                    + "font-family:sans-serif;word-break:break-word;padding:4px;}"
-                    + "img{max-width:100%!important;height:auto!important;}"
-                    + "table{max-width:100%!important;}*{max-width:100%!important;}"
-                    + "a{color:#1565C0;}</style></head><body>"
-                    + fixed + "</body></html>";
-            web.loadDataWithBaseURL(server + "/", wrapped, "text/html", "utf-8", null);
-            LinearLayout.LayoutParams wp = matchWrapMargin(8);
-            wp.height = dp(520);
-            originalBox.addView(web, wp);
+            WebView web = mailBodyWebView(html, server);
+            // WRAP_CONTENT + AutoHeightWebView: height follows the real
+            // content, so the outer ScrollView can scroll to the very
+            // last line and the hint below never covers body text.
+            originalBox.addView(web, matchWrapMargin(8));
             originalBox.addView(text("正文可以双指放大看。点里面的链接会用浏览器打开。",
                     14, false, C_SECONDARY), matchWrapMargin(4));
         } else if (!plain.trim().isEmpty()) {
@@ -4935,12 +5009,21 @@ public class MainActivity extends Activity {
             holder.addView(kvText(L("时间", "Time"),
                     formatDetailDate(optStr(mail, "createTime"))));
             holder.addView(dividerLine(), matchWrapMargin(10));
+            String adminHtml = optStr(mail, "content");
             String body = optStr(mail, "text");
-            if (body.trim().isEmpty()) body = stripHtml(optStr(mail, "content"));
-            TextView bodyView = text(body.isEmpty() ? L("（没有正文）", "(no body)") : body,
-                    17, false, C_TEXT);
-            bodyView.setTextIsSelectable(true);
-            holder.addView(bodyView, matchWrapMargin(10));
+            if (!adminHtml.trim().isEmpty()) {
+                Account adminAcc = currentAccount();
+                holder.addView(mailBodyWebView(adminHtml,
+                        adminAcc == null ? "" : adminAcc.server), matchWrapMargin(10));
+                holder.addView(text(L("正文可以双指放大看。点里面的链接会用浏览器打开。",
+                        "Pinch to zoom. Links open in the browser."),
+                        14, false, C_SECONDARY), matchWrapMargin(4));
+            } else {
+                TextView bodyView = text(body.isEmpty()
+                        ? L("（没有正文）", "(no body)") : body, 17, false, C_TEXT);
+                bodyView.setTextIsSelectable(true);
+                holder.addView(bodyView, matchWrapMargin(10));
+            }
             JSONArray atts = mail.optJSONArray("attList");
             if (atts != null && atts.length() > 0) {
                 holder.addView(text(L("附件（App 里不能下载）", "Attachments"),

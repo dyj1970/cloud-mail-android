@@ -1,8 +1,8 @@
 {
-  "versionName": "1.6",
-  "versionCode": 7,
-  "tag": "v1.6",
-  "apk": "cloud-mail-android-v1.6.apk",
-  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v1.6/cloud-mail-android-v1.6.apk",
-  "notes": "选择账号只显示邮箱名（同名不同服务器才显示服务器）；管理员侧边栏增加管理区：分析页/用户列表/全部邮件/权限控制/注册密钥/系统设置，普通用户不显示；详情翻译按钮改小。详见 CHANGELOG.md。"
+  "versionName": "1.7",
+  "versionCode": 8,
+  "tag": "v1.7",
+  "apk": "cloud-mail-android-v1.7.apk",
+  "download": "https://github.com/dyj1970/cloud-mail-android/releases/download/v1.7/cloud-mail-android-v1.7.apk",
+  "notes": "修复长邮件详情显示不全：正文按实际内容高度撑开，整页下滑看全文，底部提示不再压住最后一行。详见 CHANGELOG.md。"
 }
