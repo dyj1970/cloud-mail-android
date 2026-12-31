@@ -1,0 +1,9 @@
+*.keystore
+*.jks
+keystore-password.txt
+signing/
+toolchain/
+build/
+*.apk
+*.idsig
+!releases/*.apk.b64
