@@ -14,8 +14,15 @@ import android.os.Handler;
 import android.os.Looper;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.text.method.PasswordTransformationMethod;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
@@ -78,7 +85,7 @@ public class MainActivity extends Activity {
 
     // Only used to migrate accounts saved by v1.0/v1.1 (which had no server field).
     private static final String LEGACY_SERVER = "https://mail.dyj8.uk";
-    static final String APP_VERSION_NAME = "1.2";
+    static final String APP_VERSION_NAME = "1.3";
     private static final String UPDATE_API =
             "https://api.github.com/repos/dyj1970/cloud-mail-android/releases/latest";
     private static final String RELEASES_URL =
@@ -596,6 +603,25 @@ public class MainActivity extends Activity {
         return e;
     }
 
+    /**
+     * Show/hide a password field. setSingleLine(true) replaces the password
+     * transformation with a plain single-line one, so the masking must be
+     * (re)applied explicitly after it, otherwise the password stays visible
+     * even when "显示密码" is unchecked.
+     */
+    private void applyPasswordVisibility(EditText e, boolean visible) {
+        if (e == null) return;
+        int pos = e.getSelectionStart();
+        e.setInputType(InputType.TYPE_CLASS_TEXT | (visible
+                ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+        e.setSingleLine(true);
+        e.setTransformationMethod(visible ? null
+                : PasswordTransformationMethod.getInstance());
+        try { e.setSelection(Math.max(0, Math.min(pos, e.getText().length()))); }
+        catch (Exception ignored) {}
+    }
+
     private LinearLayout.LayoutParams matchWrap() {
         return new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -744,6 +770,7 @@ public class MainActivity extends Activity {
         EditText passEdit = bigEdit(registerMode ? "设置密码（至少 6 位）" : "输入这个邮箱的密码",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         passEdit.setSingleLine(true);
+        applyPasswordVisibility(passEdit, false);
         root.addView(passEdit, matchWrapMargin(6));
 
         EditText confirmEdit = null;
@@ -753,6 +780,7 @@ public class MainActivity extends Activity {
             confirmEdit = bigEdit("再输入一次密码",
                     InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             confirmEdit.setSingleLine(true);
+            applyPasswordVisibility(confirmEdit, false);
             root.addView(confirmEdit, matchWrapMargin(6));
 
             root.addView(text("注册码 / 邀请码（没有就空着）", 16, true, C_TEXT),
@@ -770,23 +798,28 @@ public class MainActivity extends Activity {
         showPass.setTextSize(16);
         showPass.setMinHeight(dp(46));
         showPass.setOnCheckedChangeListener((v, checked) -> {
-            for (EditText e : new EditText[]{passEdit, fConfirm}) {
-                if (e == null) continue;
-                int pos = e.getSelectionStart();
-                e.setInputType(InputType.TYPE_CLASS_TEXT | (checked
-                        ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                        : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-                try { e.setSelection(pos); } catch (Exception ignored) {}
-            }
+            applyPasswordVisibility(passEdit, checked);
+            applyPasswordVisibility(fConfirm, checked);
         });
         root.addView(showPass, matchWrapMargin(4));
 
         TextView status = text("", 16, true, C_DANGER);
         root.addView(status, matchWrapMargin(10));
+        TextWatcher clearStatus = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence cs, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence cs, int a, int b, int c) {
+                if (status.getText().length() > 0) status.setText("");
+            }
+            @Override public void afterTextChanged(Editable ed) {}
+        };
+        for (EditText e : new EditText[]{serverEdit, emailEdit, passEdit, fConfirm, fCode}) {
+            if (e != null) e.addTextChangedListener(clearStatus);
+        }
 
         Button submitBtn = bigButton(registerMode ? "注册并登录" : "登录", true);
         root.addView(submitBtn, matchWrapMargin(8));
         submitBtn.setOnClickListener(v -> {
+            status.setText("");
             String email = emailEdit.getText().toString().trim().toLowerCase(Locale.ROOT);
             String password = passEdit.getText().toString();
             String server = normalizeServer(serverEdit.getText().toString(), status);
@@ -1190,8 +1223,16 @@ public class MainActivity extends Activity {
         titleRow.addView(refreshBtn);
         top.addView(titleRow);
 
-        accountButtonView = text(acc.email + "（" + serverHost(acc.server)
-                + "）  ▾  点这里切换账号", 16, true, Color.WHITE);
+        String switchHint = "  ▾  点这里切换账号";
+        SpannableString accountLabel = new SpannableString(acc.email + switchHint);
+        accountLabel.setSpan(new StyleSpan(Typeface.NORMAL), acc.email.length(),
+                accountLabel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        accountLabel.setSpan(new RelativeSizeSpan(0.8f), acc.email.length(),
+                accountLabel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        accountButtonView = text("", 16, true, Color.WHITE);
+        accountButtonView.setText(accountLabel);
+        accountButtonView.setSingleLine(true);
+        accountButtonView.setEllipsize(TextUtils.TruncateAt.END);
         accountButtonView.setPadding(0, dp(6), 0, dp(2));
         accountButtonView.setMinHeight(dp(44));
         accountButtonView.setGravity(Gravity.CENTER_VERTICAL);
